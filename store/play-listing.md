@@ -9,8 +9,8 @@ Everything to paste into Play Console. Blanks in {{double braces}} are yours to 
 - **App or game:** App
 - **Free or paid:** Free
 - **Category:** Business
-- **Contact email:** {{SUPPORT_EMAIL}}
-- **Contact phone:** {{SUPPORT_PHONE}}
+- **Contact email:** 4amglobalmedia@gmail.com
+- **Contact phone:** +91 83088 90473
 - **Website:** https://app.94-103-163-234.sslip.io
 - **Privacy policy URL:** https://app.94-103-163-234.sslip.io/privacy.html
 

@@ -15,7 +15,7 @@ let app: ReturnType<typeof createApp>;
 let sql: postgres.Sql;
 let next = 0;
 
-type AppUser = { id: number; name: string; business: string; phone: string; email: string; blocked: boolean; lastSeenAt: string | null; profileUpdatedAt: string | null; orders: number; views: number };
+type AppUser = { id: number; label: string; name: string; business: string; phone: string; email: string; blocked: boolean; lastSeenAt: string | null; profileUpdatedAt: string | null; orders: number; views: number };
 type Orders = { customerId: string; orders: { id: string; mobileEventId: string; mobileOrderId: string; status: string }[] };
 
 testDatabase('app_users', async (client) => {
