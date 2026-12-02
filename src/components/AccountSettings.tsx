@@ -11,7 +11,7 @@ import { colors, type } from '@/theme';
 /** Who is logged in on this phone, how sync with the shop is going, and logging out. */
 export function AccountSettings() {
   const { showToast } = useAppUI();
-  const { confirmLogOut, loggingOut } = useLogOut();
+  const { confirmLogOut, confirmDeleteAccount, loggingOut } = useLogOut();
   const [status, setStatus] = useState(getAdminSyncStatus);
   const [busy, setBusy] = useState(false);
 
@@ -63,6 +63,14 @@ export function AccountSettings() {
           />
         </View>
       </InsetGroup>
+
+      {status.connected && (
+        <InsetGroup header="Delete account" footer="Deletes your details, addresses and notifications, and logs you out everywhere. The shop keeps past orders and bills, without your details, as tax law requires.">
+          <View style={styles.actions}>
+            <Button label="Delete Account" size="medium" variant="gray" destructive disabled={busy || loggingOut} onPress={confirmDeleteAccount} style={styles.flex} />
+          </View>
+        </InsetGroup>
+      )}
 
       {status.centralOrders.length > 0 && (
         <InsetGroup header="Latest shop order updates" footer="Your original order details and exported PDFs stay in Order History.">

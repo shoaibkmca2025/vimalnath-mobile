@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { getAdminSyncStatus, logOut } from '@/lib/admin-sync';
+import { deleteAccount, getAdminSyncStatus, logOut } from '@/lib/admin-sync';
 import { confirmDestructive } from '@/lib/confirm';
 import { clearProfilePhoto } from '@/lib/profile-photo';
 import { useAppUI } from '@/providers/AppUIProvider';
@@ -18,23 +18,33 @@ export function useLogOut() {
   const { clearOrders } = useOrders();
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const confirmLogOut = () =>
-    confirmDestructive('Log out?', 'Your order history and cart are removed from this phone. The shop keeps every order you sent.', 'Log Out', () => {
-      void (async () => {
-        setLoggingOut(true);
-        try {
-          await logOut();
-          clearOrders();
-          clear();
-          await clearProfilePhoto();
-          showToast(getAdminSyncStatus().error ?? 'You’re logged out.');
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Something went wrong. Try again.');
-        } finally {
-          setLoggingOut(false);
-        }
-      })();
-    });
+  // Logging out and deleting the account end the same way on this phone: its orders, cart and photo go.
+  const leave = (action: () => Promise<void>, done: string) =>
+    void (async () => {
+      setLoggingOut(true);
+      try {
+        await action();
+        clearOrders();
+        clear();
+        await clearProfilePhoto();
+        showToast(getAdminSyncStatus().error ?? done);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Something went wrong. Try again.');
+      } finally {
+        setLoggingOut(false);
+      }
+    })();
 
-  return { confirmLogOut, loggingOut };
+  const confirmDeleteAccount = () =>
+    confirmDestructive(
+      'Delete your account?',
+      'Your name, phone number, email, addresses, photo and notifications are deleted, and you’re logged out on every phone. This can’t be undone. The shop keeps your past orders and bills, without your details, as tax law requires.',
+      'Delete Account',
+      () => leave(deleteAccount, 'Your account is deleted.'),
+    );
+
+  const confirmLogOut = () =>
+    confirmDestructive('Log out?', 'Your order history and cart are removed from this phone. The shop keeps every order you sent.', 'Log Out', () => leave(logOut, 'You’re logged out.'));
+
+  return { confirmLogOut, confirmDeleteAccount, loggingOut };
 }

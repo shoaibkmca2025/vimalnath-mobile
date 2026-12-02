@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router';
 import { Badge } from '@/components/Badge';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import { ConfirmDialog } from '@/components/Dialog';
 import { DataTable, type Column } from '@/components/DataTable';
 import { Drawer } from '@/components/Drawer';
 import { EmptyState } from '@/components/EmptyState';
@@ -12,6 +13,7 @@ import { SearchInput, Segmented, Switch, TextField } from '@/components/Field';
 import { PageHeader } from '@/components/PageHeader';
 import { useToast } from '@/components/useToast';
 import type { Tone } from '@/data/orders';
+import { readSession } from '@/data/session';
 import { useDrawerItem } from '@/hooks/useDrawerItem';
 import { api, type ApiError } from '@/lib/api';
 import { formatDateTime, formatNumber, formatRelativeTime, initials, plural } from '@/lib/format';
@@ -81,6 +83,8 @@ export default function AppUsersPage() {
   const [draft, setDraft] = useState<Draft>(draftOf(null));
   const [failure, setFailure] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const owner = readSession()?.role === 'owner';
 
   useEffect(() => {
     api<AppUser[]>('/app-users').then(setUsers, (error: Error) => setLoadError(error.message));
@@ -137,6 +141,17 @@ export default function AppUsersPage() {
             ? `${updated.label} is blocked.`
             : `${updated.label} saved.`,
       });
+    });
+
+  // For a customer who asked to have their account deleted without the app (the app's delete-account page).
+  const removeAccount = () =>
+    run(async () => {
+      if (!editing) return;
+      setDeleting(false);
+      const updated = await api<AppUser>(`/app-users/${editing.id}/account`, 'DELETE');
+      setUsers((current) => current!.map((user) => (user.id === updated.id ? updated : user)));
+      drawer.close();
+      toast({ message: `${editing.label}’s account is deleted. Their orders and bills stay, without their details.` });
     });
 
   const columns: Column<AppUser>[] = [
@@ -300,6 +315,11 @@ export default function AppUsersPage() {
                   {plural(editing.orders, 'order')} · {plural(editing.views, 'product view')}
                 </dd>
               </dl>
+              {owner && editing.label !== 'Deleted account' && (
+                <Button variant="danger-plain" onClick={() => setDeleting(true)} disabled={saving}>
+                  Delete Account
+                </Button>
+              )}
             </>
           )}
           {failure && failure.field !== 'label' && failure.field !== 'password' && (
@@ -309,6 +329,15 @@ export default function AppUsersPage() {
           )}
         </div>
       </Drawer>
+      <ConfirmDialog
+        open={deleting}
+        title={`Delete ${editing?.label ?? 'this'}’s account?`}
+        body="Only when the customer asked for it. Their name, phone number, email, addresses, photo and notifications are deleted, and their app is logged out. Their orders and bills stay, without their details. This can’t be undone."
+        confirmLabel="Delete Account"
+        destructive
+        onCancel={() => setDeleting(false)}
+        onConfirm={() => void removeAccount()}
+      />
     </>
   );
 }

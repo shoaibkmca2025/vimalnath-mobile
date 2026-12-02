@@ -237,3 +237,42 @@ test('photo: the customer adds and replaces their photo; only Owners and Sales s
   assert.equal((await send(`/v1/admin/app-users/${customerId}/photo`, 'GET', undefined, await staff('catalogue'))).status, 403);
   assert.equal((await send(`/v1/admin/app-users/${customerId}/photo`)).status, 401);
 });
+
+test('delete account: personal details, sign-ins, phones and addresses go; orders stay as "Deleted account"; the number can sign up again', { skip }, async () => {
+  const mobile = `98${String(++next).padStart(8, '0')}`;
+  const res = await send('/v1/app/register', 'POST', { name: 'Leaving Glass', phone: mobile, password: PHONE_PASSWORD, city: 'Pune', addressLine: 'Shop 4', state: 'Maharashtra', pincode: '411001' });
+  assert.equal(res.status, 201);
+  const { token, customerId } = (await res.json()) as { token: string; customerId: string };
+  const id = Number(customerId);
+  const auth = { Authorization: `Bearer ${token}` };
+  assert.equal((await send('/v1/app/orders', 'POST', { eventId: 'order:leaving:o1', order: order('o1') }, auth)).status, 200);
+  assert.equal((await send('/v1/app/push-token', 'POST', { token: 'ExponentPushToken[leaving]' }, auth)).status, 200);
+
+  const deleted = await send('/v1/app/account', 'DELETE', undefined, auth);
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { deleted: true });
+
+  assert.equal((await send('/v1/app/orders', 'GET', undefined, auth)).status, 401, 'signed out everywhere');
+  assert.equal((await logIn(mobile, PHONE_PASSWORD)).status, 401, 'the password no longer works');
+  const [account] = await sql`select label, name, phone, email, city, address_line, login, password_hash, blocked from app_devices where id = ${id}`;
+  assert.deepEqual(account, { label: 'Deleted account', name: '', phone: '', email: '', city: '', address_line: '', login: null, password_hash: null, blocked: true });
+  const [left] = await sql`
+    select (select count(*) from customer_addresses where account_id = ${id})::int as addresses,
+      (select count(*) from device_tokens where account_id = ${id})::int as phones,
+      (select count(*) from app_sessions where account_id = ${id})::int as sessions,
+      (select count(*) from orders where device_id = ${id})::int as orders`;
+  assert.deepEqual(left, { addresses: 0, phones: 0, sessions: 0, orders: 1 }, 'the order stays, for the shop’s tax records');
+  assert.equal((await send('/v1/app/register', 'POST', { name: 'Back Again', phone: mobile, password: PHONE_PASSWORD })).status, 201, 'the number is free again');
+});
+
+test('delete account by the Owner: for a customer who asked without the app; Sales can’t', { skip }, async () => {
+  const { id, phone, mobile } = await customer('Asked By Phone');
+  assert.equal((await send(`/v1/admin/app-users/${id}/account`, 'DELETE', undefined, await staff('sales'))).status, 403);
+  const res = await send(`/v1/admin/app-users/${id}/account`, 'DELETE', undefined, await staff('owner'));
+  assert.equal(res.status, 200);
+  const user = (await res.json()) as AppUser;
+  assert.deepEqual([user.label, user.phone, user.blocked], ['Deleted account', '', true]);
+  assert.equal((await phone('/orders')).status, 401, 'their app is signed out');
+  assert.equal((await logIn(mobile, PHONE_PASSWORD)).status, 401);
+  assert.equal((await send('/v1/admin/app-users/999999/account', 'DELETE', undefined, await staff('owner'))).status, 404);
+});

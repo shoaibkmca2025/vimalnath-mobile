@@ -182,12 +182,12 @@ export function validateAdminUrl(value: string, allowLocalHttp: boolean): string
   return parsed.toString().replace(/\/+$/, '');
 }
 
-export async function request<T>(config: AdminConnection, path: string, body?: Record<string, unknown>): Promise<T> {
+export async function request<T>(config: AdminConnection, path: string, body?: Record<string, unknown>, method?: 'DELETE'): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
     const response = await fetch(`${config.baseUrl}/v1/app/${path}`, {
-      method: body ? 'POST' : 'GET',
+      method: method ?? (body ? 'POST' : 'GET'),
       headers: { ...(config.deviceToken ? { Authorization: `Bearer ${config.deviceToken}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
@@ -281,6 +281,19 @@ export async function logOut(): Promise<void> {
   if (current.error) throw new Error(current.error);
   if (outbox.events.length) throw new Error('Some updates haven’t reached the shop yet. Try again when you have signal.');
   await request({ ...connection }, 'logout', {});
+  await forgetAccount();
+}
+
+/**
+ * Deletes this account at the shop: personal details, saved addresses and notifications go; the shop keeps orders and
+ * bills, without a name, for its tax records. Then this phone forgets it, as after logging out.
+ */
+export async function deleteAccount(): Promise<void> {
+  await request({ ...connection }, 'account', undefined, 'DELETE');
+  await forgetAccount();
+}
+
+async function forgetAccount() {
   await locked(async () => {
     // Orders go before the account: if the app stops in between, no other account can pick them up.
     // Also the last delivery address (PlaceOrderSheet), so the next account on this phone doesn't see it.
