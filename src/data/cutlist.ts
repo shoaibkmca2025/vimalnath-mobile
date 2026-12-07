@@ -79,15 +79,15 @@ export const foldingConfigurations: FoldingConfiguration[] = [
 
 export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 
-// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py in the shop's first approved style:
-// the front with FIX and DOOR written on each panel (hinged doors with a handle and towel bar) and the plan below. A
-// back fix runs from the front glass back to the wall: from the end of the door for an L type, from between the two
-// doors for a T type (an upside-down T, making two compartments).
+// The layouts the shop asked for (8 Dec 2026), rendered in 3D by scripts/render_shower_enclosure.py: the shop's slim
+// gold-framed enclosures in a white marble bathroom, all from the same front three-quarter view; each door with a gold
+// towel-bar handle, no hinges shown. A back fix runs from the front glass back to the wall: from the end of the door for
+// an L type, from between the two doors for a T type (an upside-down T, making two compartments).
 export const showerConfigurations: ShowerConfiguration[] = [
-  { name: 'Door', image: require('../../assets/images/shower/enclosure/door.jpg') },
-  { name: 'Double Door', image: require('../../assets/images/shower/enclosure/double-door.jpg') },
-  { name: 'Fix + Door', image: require('../../assets/images/shower/enclosure/fix-door.jpg') },
-  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/enclosure/fix-door-fix.jpg') },
-  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/enclosure/l-type.jpg') },
-  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/enclosure/t-type.jpg') },
+  { name: 'Door', image: require('../../assets/images/shower/shower_door_01.webp') },
+  { name: 'Double Door', image: require('../../assets/images/shower/shower_double_door_02.webp') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/shower_fix_door_03.webp') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/shower_fix_door_fix_04.webp') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/shower_l_type_05.webp') },
+  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/shower_t_type_06.webp') },
 ];

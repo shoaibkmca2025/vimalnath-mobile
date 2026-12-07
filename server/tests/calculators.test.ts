@@ -212,3 +212,18 @@ test('migration 042: the shower system becomes the Shower Enclosure with the red
   const { name, subtitle } = await shower();
   assert.deepEqual({ name, subtitle }, { name: 'Glass Shower', subtitle: 'Frameless' });
 });
+
+test('migration 043: the 3D renders replace the drawn shower pictures, once, and an uploaded picture stays', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/043_shower_3d_renders.sql', import.meta.url), 'utf8');
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  const layouts = (await read()).cutlist.configurations.shower.map((layout) => [layout.name, layout.image]);
+  assert.deepEqual(layouts, [
+    ['Door', '/media/images/shower/shower_door_01.webp'],
+    ['Double Door', '/media/images/shower/shower_double_door_02.webp'],
+    ['Fix + Door', '/media/images/shower/shower_fix_door_03.webp'],
+    ['Fix + Door + Fix', '/v1/media/0123456789abcdef01234567.webp'],
+    ['L Type: Fix + Door + Back Fix', '/media/images/shower/shower_l_type_05.webp'],
+    ['T Type: Fix + Door + Door + Fix + Back Fix', '/media/images/shower/shower_t_type_06.webp'],
+  ]);
+});
