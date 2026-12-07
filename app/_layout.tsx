@@ -62,8 +62,8 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: colors.background },
                 // The quick iOS-style slide; Android's default fade-and-grow takes about twice as long.
                 animation: 'ios_from_right',
-                // Screens underneath don't re-render while another screen is on top.
-                freezeOnBlur: true,
+                // No freezeOnBlur: a frozen screen is hidden with display: none, which sizes its images to zero,
+                // and expo-image drops a picture at zero size. Every photo then reloaded and blinked on the way back.
               }}
             >
               {/* Logging in or out swaps these; the app's screens can't be opened, even by a link, while logged out. */}

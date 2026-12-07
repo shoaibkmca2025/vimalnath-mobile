@@ -78,8 +78,9 @@ export default function ShopScreen() {
         initialNumToRender: 6,
         maxToRenderPerBatch: 6,
         updateCellsBatchingPeriod: 40,
-        windowSize: 7,
-        removeClippedSubviews: Platform.OS === 'android',
+        // Rows stay drawn for 5 screens above and below, so scrolling back doesn't draw cards again. No
+        // removeClippedSubviews: on Android it detaches cards off screen and their photos flicker coming back.
+        windowSize: 11,
         ListFooterComponent:
           results.length > visible ? (
             <Button

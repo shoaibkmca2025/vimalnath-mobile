@@ -111,7 +111,7 @@ export default function UserScreen() {
     <Screen title="User" subtitle="Shared with Vimalnath, so the shop knows who is ordering" back={{ fallback: '/', label: 'Back' }} grouped>
       <View style={styles.avatarRow}>
         <View style={styles.avatar} accessible accessibilityLabel={photo ? 'Your photo' : `Initials ${initials || 'not set'}`}>
-          {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="none" /> : <Text style={styles.avatarText}>{initials || '?'}</Text>}
+          {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" /> : <Text style={styles.avatarText}>{initials || '?'}</Text>}
         </View>
         <View style={styles.flex}>
           <Text style={type.headline}>{profile.name.trim() || 'Your name'}</Text>

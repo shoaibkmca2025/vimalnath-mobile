@@ -73,7 +73,7 @@ export default function ProductScreen() {
     <Screen title={product.code} titleDisplay="inline" back={{ fallback: '/' }} grouped>
       <View style={styles.media}>
         {product.image ? (
-          <Image cachePolicy="memory-disk" source={product.image} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} />
+          <Image cachePolicy="memory-disk" source={product.image} style={StyleSheet.absoluteFill} contentFit="contain" />
         ) : (
           <Ionicons name="cube-outline" size={56} color={colors.tertiaryLabel} />
         )}

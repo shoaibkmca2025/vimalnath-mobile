@@ -80,7 +80,7 @@ function Slide({ banner, position, count }: { banner: Banner; position: number; 
       accessible
       accessibilityLabel={`${[banner.kicker, banner.headline, banner.body].filter(Boolean).join('. ')}. Slide ${position} of ${count}.`}
     >
-      <Image cachePolicy="memory-disk" source={banner.image} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+      <Image cachePolicy="memory-disk" source={banner.image} style={StyleSheet.absoluteFill} contentFit="cover" />
       <LinearGradient
         colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.62)']}
         locations={[0, 0.45, 1]}

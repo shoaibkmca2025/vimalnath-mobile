@@ -117,6 +117,11 @@ let syncing: Promise<void> | undefined;
 const listeners = new Set<(status: SyncStatus) => void>();
 
 function publish(patch: Partial<SyncStatus> = {}) {
+  // Every sync downloads the shop's orders again; when nothing in them changed the list stays the same one, so the
+  // tab bar and the order screens don't draw again for nothing.
+  if (patch.centralOrders && patch.centralOrders !== current.centralOrders && JSON.stringify(patch.centralOrders) === JSON.stringify(current.centralOrders)) {
+    patch = { ...patch, centralOrders: current.centralOrders };
+  }
   current = { ...current, ...patch, connection: { ...connection }, pending: outbox.events.length };
   listeners.forEach((listener) => listener(current));
 }

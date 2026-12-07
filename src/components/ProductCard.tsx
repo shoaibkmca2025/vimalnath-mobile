@@ -25,9 +25,8 @@ export const ProductCard = memo(function ProductCard({ product }: { product: Sho
     >
       <View style={styles.media}>
         {product.image ? (
-          // Every image is bundled with the app, so nothing is cached to disk: a disk cache kept serving
-          // the previous picture after images were replaced in an update.
-          <Image cachePolicy="memory-disk" source={product.image} style={StyleSheet.absoluteFill} contentFit="contain" transition={120} />
+          // No fade: cards are drawn again as the grid scrolls and the category changes, and a fade each time looked like blinking.
+          <Image cachePolicy="memory-disk" source={product.image} style={StyleSheet.absoluteFill} contentFit="contain" />
         ) : (
           <Ionicons name="cube-outline" size={32} color={colors.tertiaryLabel} />
         )}

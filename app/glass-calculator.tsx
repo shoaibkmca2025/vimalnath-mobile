@@ -335,7 +335,7 @@ function MaterialRow({ item, image }: { item: GlassPlanResult['materials'][numbe
     <View style={styles.materialRow} accessible accessibilityLabel={`${item.label}, ${item.value}${item.note ? `, ${item.note}` : ''}`}>
       <View style={styles.materialPhoto}>
         {/* Memory only: a photo replaced under the same name must not come back from the disk cache. */}
-        <Image source={image} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory" transition={120} accessibilityIgnoresInvertColors />
+        <Image source={image} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory" accessibilityIgnoresInvertColors />
       </View>
       <View style={styles.materialText}>
         <Text style={type.body}>{item.label}</Text>

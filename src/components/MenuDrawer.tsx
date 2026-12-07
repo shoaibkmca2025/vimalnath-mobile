@@ -104,7 +104,7 @@ function MenuDrawer({ visible, onClose }: { visible: boolean; onClose: () => voi
         >
           <View style={styles.userPhoto}>
             {photo ? (
-              <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="none" accessibilityIgnoresInvertColors />
+              <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" accessibilityIgnoresInvertColors />
             ) : (
               <Text style={styles.userInitials}>{initials || '?'}</Text>
             )}

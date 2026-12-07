@@ -30,7 +30,7 @@ export default function CutlistScreen() {
           >
             <View style={styles.media}>
               {system.photo ? (
-                <Image cachePolicy="memory-disk" source={system.photo} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+                <Image cachePolicy="memory-disk" source={system.photo} style={StyleSheet.absoluteFill} contentFit="cover" />
               ) : (
                 <FoldingIllustration />
               )}
