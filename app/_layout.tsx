@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NotificationPrompt } from '@/components/NotificationPrompt';
 import { getAdminSyncStatus, initializeAdminSync, startAdminSync, subscribeAdminSync } from '@/lib/admin-sync';
 import { loadSavedContent, startContentSync } from '@/lib/content-sync';
+import { clearImageCacheAfterUpdate } from '@/lib/image-cache';
 import { startProfilePhotoSync } from '@/lib/profile-photo';
 import { startPush } from '@/lib/push';
 import { AppUIProvider } from '@/providers/AppUIProvider';
@@ -31,7 +32,8 @@ export default function RootLayout() {
   const ready = (fontsLoaded || Boolean(fontError)) && contentLoaded && loggedIn !== undefined;
 
   useEffect(() => {
-    void loadSavedContent().finally(() => setContentLoaded(true));
+    // After an install or update the picture cache starts again, before any picture shows (see image-cache.ts).
+    void Promise.all([loadSavedContent(), clearImageCacheAfterUpdate()]).finally(() => setContentLoaded(true));
   }, []);
   useEffect(() => {
     void initializeAdminSync().then(() => setLoggedIn(getAdminSyncStatus().connection.enabled));
