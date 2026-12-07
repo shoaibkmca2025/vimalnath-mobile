@@ -104,7 +104,7 @@ export default function CutlistPage() {
               <InfoIcon size={16} weight="bold" aria-hidden />
               {systemId === 'shower' ? (
                 <span>
-                  Door has its cutting sizes and material list in the app, matched by the layout’s name, so keep that name. The other layouts’ sizes are still being added; until then, tapping one in the app says they are coming soon. Use Edit System to rename the system or add its cover photo.
+                  Door and Fix + Door have their cutting sizes and material lists in the app, matched by the layout’s name, so keep those names. The other layouts’ sizes are still being added; until then, tapping one in the app says they are coming soon. Use Edit System to rename the system or add its cover photo.
                 </span>
               ) : (
                 <span>

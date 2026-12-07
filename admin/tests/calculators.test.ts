@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { customerKey } from '../src/data/orders.ts';
 import { planBars } from '../src/generated/app-lib/bar-optimizer.ts';
-import { computeGlassPlan, getSystemRange, planTitle } from '../src/generated/app-lib/glass-calculator.ts';
+import { asksDoorSize, computeGlassPlan, getSystemRange, planTitle } from '../src/generated/app-lib/glass-calculator.ts';
 
 /** The result for a size that must work; the app's own calculator, copied in by the seed. */
 function plan(system: string, width: number, height: number, panels = 1) {
@@ -206,7 +206,74 @@ test('shower enclosure door: sizes, range and material list as Vimalnath gave th
   for (const [width, height] of [[499, 2000], [1001, 2000], [800, 1799], [800, 3001]] as const) assert.ok('error' in computeGlassPlan('Door', width, height, 1));
   assert.equal(planTitle('Door'), 'Shower Enclosure · Door');
   // The other shower layouts' formulas are still to come, and a folding system with "Door" in its name is unaffected.
-  assert.equal(getSystemRange('Fix + Door'), null);
   assert.equal(getSystemRange('T Type: Fix + Door + Door + Fix + Back Fix'), null);
   assert.deepEqual(getSystemRange('2 Door Sliding Folding System'), { minWidth: 600, maxWidth: 1800, minHeight: 1000, maxHeight: 3000 });
+});
+
+test('shower enclosure fix + door: the full size and the door size give the fix and the door, as Vimalnath gave them', () => {
+  const fixDoor = (full: [number, number], door: [number, number]) => computeGlassPlan('Fix + Door', full[0], full[1], 2, { width: door[0], height: door[1] });
+  const plan = (full: [number, number], door: [number, number]) => {
+    const outcome = fixDoor(full, door);
+    assert.ok('result' in outcome, `${full} with a ${door} door should work`);
+    return outcome.result;
+  };
+  const sizes = (result: ReturnType<typeof plan>) =>
+    result.panels!.map((panel) => [panel.name, panel.cuttingWidth, panel.cuttingHeight, panel.glassWidth, panel.glassHeight, panel.quantity]);
+  const list = (result: ReturnType<typeof plan>) => Object.fromEntries(result.materials.map((item) => [item.label, item.value]));
+  assert.equal(asksDoorSize('Fix + Door'), true);
+  assert.equal(asksDoorSize('Door'), false);
+  // The range the shop gave is the door's.
+  assert.deepEqual(getSystemRange('Fix + Door'), { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 3000 });
+  assert.equal(planTitle('Fix + Door'), 'Shower Enclosure · Fix + Door');
+
+  const result = plan([1500, 2100], [800, 2100]);
+  // Fix: full length − door length × full height, glass 23 mm smaller. Door: length − 57.525 × height − 44, glass 21 mm smaller.
+  assert.deepEqual(sizes(result), [
+    ['Fix', 700, 2100, 677, 2077, 1],
+    ['Door', 742, 2056, 721, 2035, 1],
+  ]);
+  assert.deepEqual(result.door, { width: 800, height: 2100 });
+  assert.deepEqual([result.openingWidth, result.openingHeight, result.glassQuantity], [1500, 2100, 2]);
+  assert.deepEqual(list(result), {
+    // 2 × 2056 + 2 × 742 (the door) and 2 × 2100 + 2 × 700 (the fix), all one profile.
+    Vertical: '2 nos (96″ · 2.44 m) + 2 nos (138″ · 3.51 m)',
+    // 2 × 2100 full heights + the 800 door length, from 96″ and 118″ bars.
+    ODR: '1 nos (96″ · 2.44 m) + 1 nos (118″ · 3.00 m)',
+    'Shutter Connector': '8 nos',
+    'ODR Connector': '2 nos',
+    'Aluminium Hinges': '4 nos',
+    Gasket: '4 nos (8mm)',
+    // 96″ + 118″ = 17.8 ft.
+    'Bubble + Inner Gasket': '18 ft',
+    'Towel Bar with Handle': '1 set',
+  });
+
+  // The tallest: 118″ (2997 mm) full height, the door as tall, and still only 96″ and 118″ ODR bars.
+  const tall = plan([2400, 2997], [1000, 2997]);
+  assert.deepEqual(sizes(tall), [
+    ['Fix', 1400, 2997, 1377, 2974, 1],
+    ['Door', 942, 2953, 921, 2932, 1],
+  ]);
+  assert.deepEqual(list(tall).Vertical, '2 nos (96″ · 2.44 m) + 4 nos (118″ · 3.00 m)');
+  assert.deepEqual(list(tall).ODR, '1 nos (96″ · 2.44 m) + 2 nos (118″ · 3.00 m)');
+  assert.deepEqual(list(tall)['Bubble + Inner Gasket'], '28 ft');
+  // The smallest door with the narrowest fix it allows: 24 mm, so 1 mm of fix glass.
+  assert.deepEqual(sizes(plan([524, 1800], [500, 1800]))[0], ['Fix', 24, 1800, 1, 1777, 1]);
+  // The longest fix fits a 138″ bar.
+  assert.equal(list(plan([4505, 2400], [1000, 2400])).Vertical, '2 nos (96″ · 2.44 m) + 4 nos (138″ · 3.51 m)');
+
+  // Out of range: the door's size; the full height over 118″ or under the door's; no room for the fix glass; a fix
+  // longer than a 138″ bar; and no door size at all.
+  for (const [full, door] of [
+    [[1500, 2100], [499, 2100]],
+    [[1500, 2100], [1001, 2100]],
+    [[1500, 2100], [800, 1799]],
+    [[1500, 2998], [800, 2100]],
+    [[1500, 2000], [800, 2100]],
+    [[823, 2100], [800, 2100]],
+    [[4506, 2400], [1000, 2400]],
+  ] as [number, number][][]) {
+    assert.ok('error' in fixDoor(full as [number, number], door as [number, number]), `${full} with a ${door} door should be refused`);
+  }
+  assert.ok('error' in computeGlassPlan('Fix + Door', 1500, 2100, 2));
 });

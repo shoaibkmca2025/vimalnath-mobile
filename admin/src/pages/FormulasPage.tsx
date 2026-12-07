@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { useData } from '@/data/useData';
 import type { CutlistSystemId } from '@/data/types';
 import { formatInchSize, formatInches } from '@/generated/app-lib/format';
-import { computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
+import { asksDoorSize, computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
 import { formatNumber, plural } from '@/lib/format';
 
 /** From the note on telescopicFormula in the app: Vimalnath checked these four, the rest follow the same rule. */
@@ -31,11 +31,26 @@ function statusOf(name: string, system: string): Status {
   return system === 'shower' || CHECKED.has(systemCode(name)) ? 'checked' : 'extended';
 }
 
-/** A size inside the allowed range, for the worked example: the middle, rounded to 10 mm. */
-function exampleSize(name: string) {
+type ExampleSize = { width: number; height: number; door?: { width: number; height: number } };
+
+/**
+ * A size inside the allowed range, for the worked example: the middle, rounded to 10 mm. A layout that asks for its
+ * door's size too (Fix + Door) gets a door in the middle of its range and a full length 600 mm longer, for the fix.
+ */
+function exampleSize(name: string): ExampleSize {
   const range = getSystemRange(name);
   if (!range) return { width: 600 * parsePanelCount(name), height: 2400 };
-  return { width: Math.round((range.minWidth + range.maxWidth) / 20) * 10, height: 2400 };
+  const width = Math.round((range.minWidth + range.maxWidth) / 20) * 10;
+  return asksDoorSize(name) ? { width: width + 600, height: 2400, door: { width, height: 2400 } } : { width, height: 2400 };
+}
+
+/** "L 742 × H 2056", or each panel's when they differ: "Fix L 700 × H 2100 · Door L 742 × H 2056". */
+function sizesOf(result: GlassPlanResult, kind: 'cutting' | 'glass') {
+  const size = (width: number, height: number) => `L ${width} × H ${height}`;
+  if (!result.panels) return kind === 'cutting' ? size(result.cuttingWidth, result.cuttingHeight) : size(result.glassWidth, result.glassHeight);
+  return result.panels
+    .map((panel) => `${panel.name} ${kind === 'cutting' ? size(panel.cuttingWidth, panel.cuttingHeight) : size(panel.glassWidth, panel.glassHeight)}`)
+    .join(' · ');
 }
 
 const mm = (value: number) => `${formatNumber(value)} mm`;
@@ -49,7 +64,7 @@ export default function FormulasPage() {
       db.cutlist.systems.flatMap((system) =>
         (db.cutlist.configurations[system.id] ?? []).map((configuration) => {
           const size = exampleSize(configuration.name);
-          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name));
+          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name), size.door);
           return {
             system: system.id as CutlistSystemId,
             systemName: system.name,
@@ -200,12 +215,17 @@ export default function FormulasPage() {
                         {STATUS[row.status].label}
                       </Badge>
                     </td>
-                    <td className="num">{row.range ? `L ${formatNumber(row.range.minWidth)}–${formatNumber(row.range.maxWidth)} × H ${formatNumber(row.range.minHeight)}–${formatNumber(row.range.maxHeight)}` : 'Any size'}</td>
                     <td className="num">
-                      L {formatNumber(row.size.width)} × H {formatNumber(row.size.height)}
+                      {row.range
+                        ? `${row.size.door ? 'Door ' : ''}L ${formatNumber(row.range.minWidth)}–${formatNumber(row.range.maxWidth)} × H ${formatNumber(row.range.minHeight)}–${formatNumber(row.range.maxHeight)}`
+                        : 'Any size'}
                     </td>
-                    <td className="num">{row.example ? `L ${row.example.cuttingWidth} × H ${row.example.cuttingHeight}` : '—'}</td>
-                    <td className="num">{row.example ? `L ${row.example.glassWidth} × H ${row.example.glassHeight}` : '—'}</td>
+                    <td className="num">
+                      {row.size.door && 'Full '}L {formatNumber(row.size.width)} × H {formatNumber(row.size.height)}
+                      {row.size.door && ` · Door L ${formatNumber(row.size.door.width)} × H ${formatNumber(row.size.door.height)}`}
+                    </td>
+                    <td className="num">{row.example ? sizesOf(row.example, 'cutting') : '—'}</td>
+                    <td className="num">{row.example ? sizesOf(row.example, 'glass') : '—'}</td>
                     <td className="is-num">{row.example?.glassQuantity ?? '—'}</td>
                     <td>
                       <Button size="sm" variant="plain" onClick={() => setParams({ config: row.name }, { replace: true })} aria-label={`Try ${row.name}`}>
@@ -238,16 +258,22 @@ function SummaryTile({ status, count }: { status: Status; count: number }) {
   );
 }
 
-type Row = { name: string; panels: number; range: ReturnType<typeof getSystemRange>; status: Status; size: { width: number; height: number } };
+type Row = { name: string; panels: number; range: ReturnType<typeof getSystemRange>; status: Status; size: ExampleSize };
 
 /** The app's calculator on a size you type, showing exactly what a phone would. */
 function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (name: string) => void }) {
   const [width, setWidth] = useState(String(row.size.width));
   const [height, setHeight] = useState(String(row.size.height));
+  // Fix + Door is sized from the full opening and the door in it.
+  const [doorWidth, setDoorWidth] = useState(String(row.size.door?.width ?? ''));
+  const [doorHeight, setDoorHeight] = useState(String(row.size.door?.height ?? ''));
   const w = Number(width);
   const h = Number(height);
-  const ready = w > 0 && h > 0;
-  const outcome = ready ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels) : null;
+  const dw = Number(doorWidth);
+  const dh = Number(doorHeight);
+  const ready = w > 0 && h > 0 && (!row.size.door || (dw > 0 && dh > 0));
+  const door = row.size.door ? { width: Math.round(dw), height: Math.round(dh) } : undefined;
+  const outcome = ready ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels, door) : null;
   const result: GlassPlanResult | null = outcome && 'result' in outcome ? outcome.result : null;
   // The shop calls the opening's width its length, in every system (as the app's calculator does).
   const widthLabel = 'Length';
@@ -258,12 +284,55 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
       <div className="card__body stack">
         <SelectField label="Configuration" value={row.name} onChange={(event) => onPick(event.target.value)} options={names.map((name) => ({ value: name, label: name }))} />
         <div className="form-grid">
-          <TextField label={widthLabel} type="number" inputMode="numeric" min={1} suffix="mm" value={width} onChange={(event) => setWidth(event.target.value)} hint={w > 0 ? formatInches(w) : undefined} />
-          <TextField label="Height" type="number" inputMode="numeric" min={1} suffix="mm" value={height} onChange={(event) => setHeight(event.target.value)} hint={h > 0 ? formatInches(h) : undefined} />
+          <TextField
+            label={row.size.door ? `Full ${widthLabel.toLowerCase()}` : widthLabel}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            suffix="mm"
+            value={width}
+            onChange={(event) => setWidth(event.target.value)}
+            hint={w > 0 ? formatInches(w) : undefined}
+          />
+          <TextField
+            label={row.size.door ? 'Full height' : 'Height'}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            suffix="mm"
+            value={height}
+            onChange={(event) => setHeight(event.target.value)}
+            hint={h > 0 ? formatInches(h) : undefined}
+          />
+          {row.size.door && (
+            <>
+              <TextField
+                label={`Door ${widthLabel.toLowerCase()}`}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                suffix="mm"
+                value={doorWidth}
+                onChange={(event) => setDoorWidth(event.target.value)}
+                hint={dw > 0 ? formatInches(dw) : undefined}
+              />
+              <TextField
+                label="Door height"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                suffix="mm"
+                value={doorHeight}
+                onChange={(event) => setDoorHeight(event.target.value)}
+                hint={dh > 0 ? formatInches(dh) : undefined}
+              />
+            </>
+          )}
         </div>
         {row.range && (
           <p className="field__hint">
-            Allowed: L {formatNumber(row.range.minWidth)}–{formatNumber(row.range.maxWidth)} × H {formatNumber(row.range.minHeight)}–{formatNumber(row.range.maxHeight)} mm
+            Allowed{row.size.door ? ' door' : ''}: L {formatNumber(row.range.minWidth)}–{formatNumber(row.range.maxWidth)} × H {formatNumber(row.range.minHeight)}–
+            {formatNumber(row.range.maxHeight)} mm
           </p>
         )}
         <div aria-live="polite" className="stack">
@@ -280,24 +349,35 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
                   <span>{result.warning}</span>
                 </p>
               )}
-              <div className="size-cards">
-                <div className="size-card size-card--cutting">
-                  <p className="size-card__title">Cutting size</p>
-                  <p className="size-card__value num">
-                    L {result.cuttingWidth} × H {result.cuttingHeight} mm
-                  </p>
-                  <p className="size-card__detail">{formatInchSize(result.cuttingWidth, result.cuttingHeight)} · per panel</p>
-                </div>
-                <div className="size-card size-card--glass">
-                  <p className="size-card__title">Glass size</p>
-                  <p className="size-card__value num">
-                    L {result.glassWidth} × H {result.glassHeight} mm
-                  </p>
-                  <p className="size-card__detail">
-                    {formatInchSize(result.glassWidth, result.glassHeight)} · Qty: {result.glassQuantity}
-                  </p>
-                </div>
-              </div>
+              {(result.panels ?? [null]).map((panel) => {
+                // One pair of cards, or one for each panel when they differ (Fix + Door).
+                const cutting = panel ? { width: panel.cuttingWidth, height: panel.cuttingHeight } : { width: result.cuttingWidth, height: result.cuttingHeight };
+                const glass = panel ? { width: panel.glassWidth, height: panel.glassHeight } : { width: result.glassWidth, height: result.glassHeight };
+                const whose = panel ? `${panel.name} · ` : '';
+                return (
+                  <div key={panel?.name ?? 'panel'} className="size-cards">
+                    <div className="size-card size-card--cutting">
+                      <p className="size-card__title">{whose}Cutting size</p>
+                      <p className="size-card__value num">
+                        L {cutting.width} × H {cutting.height} mm
+                      </p>
+                      <p className="size-card__detail">
+                        {formatInchSize(cutting.width, cutting.height)}
+                        {panel ? '' : ' · per panel'}
+                      </p>
+                    </div>
+                    <div className="size-card size-card--glass">
+                      <p className="size-card__title">{whose}Glass size</p>
+                      <p className="size-card__value num">
+                        L {glass.width} × H {glass.height} mm
+                      </p>
+                      <p className="size-card__detail">
+                        {formatInchSize(glass.width, glass.height)} · Qty: {panel ? panel.quantity : result.glassQuantity}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
               <div>
                 <h3 className="subhead">Material list</h3>
                 <dl className="kv kv--compact">
@@ -312,7 +392,10 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
                   ))}
                 </dl>
               </div>
-              <p className="field__hint">Opening L {mm(result.openingWidth)} × H {mm(result.openingHeight)}.</p>
+              <p className="field__hint">
+                {result.door ? 'Full size' : 'Opening'} L {mm(result.openingWidth)} × H {mm(result.openingHeight)}
+                {result.door && `, door L ${mm(result.door.width)} × H ${mm(result.door.height)}`}.
+              </p>
             </>
           )}
         </div>

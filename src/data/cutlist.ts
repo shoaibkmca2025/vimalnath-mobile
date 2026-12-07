@@ -27,7 +27,7 @@ export const cutlistSystems: CutlistSystem[] = [
     subtitle: 'Compact folding panels',
     photo: require('../../assets/images/sliding-folding-photo.webp'),
   },
-  // Its layouts are drawn below; each one's cutting sizes come with the shop's formula for it (Door so far).
+  // Its layouts are drawn below; each one's cutting sizes come with the shop's formula for it (Door and Fix + Door so far).
   {
     id: 'shower',
     name: 'Shower Enclosure',
