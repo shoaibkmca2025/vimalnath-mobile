@@ -153,3 +153,18 @@ test('migration 039: the flat shower drawings become the 3D pictures, and an upl
     'Fix + Door + Door + Fix + Back Fix': '/media/images/shower/3d/l-fix-door-door-fix.jpg',
   });
 });
+
+test('migration 040: the 3D shower pictures become the hinged-door ones, once, and an uploaded picture stays', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/040_shower_hinged_pictures.sql', import.meta.url), 'utf8');
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  const pictures = Object.fromEntries((await read()).cutlist.configurations.shower.map((layout) => [layout.name, layout.image]));
+  assert.deepEqual(pictures, {
+    Door: '/media/images/shower/hinged/door.jpg',
+    'Double Door': '/media/images/shower/hinged/double-door.jpg',
+    'Fix + Door': '/media/images/shower/hinged/fix-door.jpg',
+    'Fix + Door + Fix': '/v1/media/0123456789abcdef01234567.webp',
+    'L Type: Fix + Door + Back Fix': '/media/images/shower/hinged/l-fix-door.jpg',
+    'Fix + Door + Door + Fix + Back Fix': '/media/images/shower/hinged/l-fix-door-door-fix.jpg',
+  });
+});

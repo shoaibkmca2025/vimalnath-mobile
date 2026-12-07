@@ -83,10 +83,10 @@ export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 // sample photo (gold frames, clear glass, onyx marble). A back fix is the side panel of an L layout, from the front glass
 // back to the wall.
 export const showerConfigurations: ShowerConfiguration[] = [
-  { name: 'Door', image: require('../../assets/images/shower/3d/door.jpg') },
-  { name: 'Double Door', image: require('../../assets/images/shower/3d/double-door.jpg') },
-  { name: 'Fix + Door', image: require('../../assets/images/shower/3d/fix-door.jpg') },
-  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/3d/fix-door-fix.jpg') },
-  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/3d/l-fix-door.jpg') },
-  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/3d/l-fix-door-door-fix.jpg') },
+  { name: 'Door', image: require('../../assets/images/shower/hinged/door.jpg') },
+  { name: 'Double Door', image: require('../../assets/images/shower/hinged/double-door.jpg') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/hinged/fix-door.jpg') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/hinged/fix-door-fix.jpg') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/hinged/l-fix-door.jpg') },
+  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/hinged/l-fix-door-door-fix.jpg') },
 ];
