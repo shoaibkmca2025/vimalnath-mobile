@@ -144,7 +144,9 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
     ...(featured ? { featured } : null),
   }));
   const configurations = (list: { name: string; image: string }[] = []) => list.map((item) => ({ name: item.name, image: image(item.image) ?? {} }));
-  const systems: CutlistSystem[] = content.cutlist.systems.map(({ photo, ...system }) => ({ ...system, photo: image(photo) }));
+  // A shop server from before the shower cubicle's photo sends none for it; the app's own copy shows instead.
+  const showerPhoto = cutlistSystems.find((system) => system.id === 'shower')?.photo;
+  const systems: CutlistSystem[] = content.cutlist.systems.map(({ photo, ...system }) => ({ ...system, photo: image(photo) ?? (system.id === 'shower' ? showerPhoto : undefined) }));
   // Until the shop server knows the shower cubicle, the app's own card stands in for it.
   const missing = cutlistSystems.filter((system) => !systems.some((sent) => sent.id === system.id));
   return {

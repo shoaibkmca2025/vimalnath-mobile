@@ -4,7 +4,7 @@ export type CutlistSystem = {
   id: 'telescopic' | 'synchronized' | 'folding' | 'shower';
   name: string;
   subtitle: string;
-  /** Systems without a photo show a drawing of the system until staff add one in the admin. */
+  /** Systems without a photo render the drawn folding illustration. */
   photo?: ImageSourcePropType;
 };
 
@@ -28,7 +28,13 @@ export const cutlistSystems: CutlistSystem[] = [
     photo: require('../../assets/images/sliding-folding-photo.webp'),
   },
   // Its layouts are drawn below; their cutting sizes come with the shop's formula.
-  { id: 'shower', name: '16 × 35 Shower Cubicle', subtitle: 'Glass shower enclosure' },
+  {
+    id: 'shower',
+    name: '16 × 35 Shower Cubicle',
+    subtitle: 'Glass shower enclosure',
+    // The shop's photo (8 Dec 2026), portrait, set in the middle of a 4:3 card over a blurred copy so the whole cubicle shows.
+    photo: require('../../assets/images/shower-cubicle-photo.webp'),
+  },
 ];
 
 export type TelescopicConfiguration = { name: string; image: ImageSourcePropType };
@@ -76,6 +82,8 @@ export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 // The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py until photos are supplied. A back
 // fix is the side panel of an L layout, from the front glass back to the wall.
 export const showerConfigurations: ShowerConfiguration[] = [
+  { name: 'Door', image: require('../../assets/images/shower/door.jpg') },
+  { name: 'Double Door', image: require('../../assets/images/shower/double-door.jpg') },
   { name: 'Fix + Door', image: require('../../assets/images/shower/config-01.jpg') },
   { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/config-02.jpg') },
   { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/config-03.jpg') },

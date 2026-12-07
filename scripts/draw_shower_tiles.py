@@ -113,13 +113,13 @@ def draw_tile(name):
             draw.ellipse(px(rx - 9, glass_top - 4, rx + 9, glass_top + 14), fill=NAVY)
         # Two doors meet at their handles; otherwise the handle is on the edge away from the fixed panel the door
         # slides over, in the middle of a door between two fixed panels.
-        left = slots[index - 1][0] if index > 0 else "wall"
-        right = slots[index + 1][0] if index < len(slots) - 1 else "wall"
-        if right == "door" or (left == "fix" and right != "fix"):
+        before = slots[index - 1][0] if index > 0 else "wall"
+        after = slots[index + 1][0] if index < len(slots) - 1 else "wall"
+        if after == "door" or (before == "fix" and after != "fix"):
             hx = x1 - 34
-        elif left == "door" or right == "fix" and left != "fix":
+        elif before == "door" or after == "fix" and before != "fix":
             hx = x0 + 34
-        elif left == "fix":
+        elif before == "fix":
             hx = (x0 + x1) / 2
         else:
             hx = x0 + 34

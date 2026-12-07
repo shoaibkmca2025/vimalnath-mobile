@@ -119,3 +119,22 @@ test('migration 037: the shower layouts are added once, and a list already there
   await sql.unsafe(migration);
   assert.deepEqual(await names(), ['Fix + Door', 'Fix + Door + Fix', 'L Type: Fix + Door + Back Fix', 'Fix + Door + Door + Fix + Back Fix']);
 });
+
+test('migration 038: the shower photo fills an empty one only, and Door and Double Door go first, once', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/038_shower_photo_and_doors.sql', import.meta.url), 'utf8');
+  const shower = async () => {
+    const { cutlist } = await read();
+    return { photo: cutlist.systems.find((system) => system.id === 'shower')!.photo, names: cutlist.configurations.shower.map((layout) => layout.name) };
+  };
+  await sql`update cutlist_systems set photo = null where id = 'shower'`;
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  assert.deepEqual(await shower(), {
+    photo: '/media/images/shower-cubicle-photo.webp',
+    names: ['Door', 'Double Door', 'Fix + Door', 'Fix + Door + Fix', 'L Type: Fix + Door + Back Fix', 'Fix + Door + Door + Fix + Back Fix'],
+  });
+
+  await sql`update cutlist_systems set photo = '/v1/media/0123456789abcdef01234567.webp' where id = 'shower'`;
+  await sql.unsafe(migration);
+  assert.equal((await shower()).photo, '/v1/media/0123456789abcdef01234567.webp');
+});
