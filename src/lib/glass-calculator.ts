@@ -488,8 +488,8 @@ const moreDoors = (doors: number): FoldingSpec => ({
 
 const INCH = 25.4;
 
-/** Vimalnath's shower cubicle profile bars, vertical and ODR alike: 96″, 118″ and 138″, with their length in metres. */
-const SHOWER_STOCK: Stock = [96, 118, 138].map((inches) => ({ mm: inches * INCH, name: `${inches}″ · ${((inches * INCH) / 1000).toFixed(2)} m` }));
+/** Shower cubicle profile bars of these lengths in inches, each named with its length in metres too. */
+const showerStock = (...inches: number[]): Stock => inches.map((bar) => ({ mm: bar * INCH, name: `${bar}″ · ${((bar * INCH) / 1000).toFixed(2)} m` }));
 
 /**
  * A row worked out by the bar optimizer for cuts of different lengths from the same profile, e.g. the two heights
@@ -515,9 +515,9 @@ function packedRow(label: string, cuts: { pieces: number; length: number }[], st
  * 16 × 35 Shower Cubicle, Door, as specified by Vimalnath (8 Dec 2026): length 500–1000 mm, height 1800–3000 mm;
  * cutting length = length − 41.525, cutting height = height − 28; glass 21 mm smaller each way; one glass.
  * The door's frame (vertical profile, the same for its two heights and two lengths) and the ODR around it (two
- * heights and one length of the opening) come from the bar optimizer, from 96″, 118″ and 138″ bars. The list is the
- * same for cutting heights up to 96″ and up to 118″; the gasket matches the vertical bars, and the bubble and inner
- * gasket run as long as the ODR bars, in feet.
+ * heights and one length of the opening, as entered) come from the bar optimizer: the vertical from 96″, 118″ and
+ * 138″ bars; the ODR from 96″ and 118″ bars for a cutting height up to 96″, and from all three above it. The gasket
+ * matches the vertical bars, and the bubble and inner gasket run as long as the ODR bars, in feet.
  */
 const SHOWER_DOOR: SystemFormula = {
   range: { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 3000 },
@@ -541,7 +541,7 @@ const SHOWER_DOOR: SystemFormula = {
           { pieces: 2, length: cuttingHeight },
           { pieces: 2, length: cuttingWidth },
         ],
-        SHOWER_STOCK,
+        showerStock(96, 118, 138),
         'two heights and two lengths of the door',
       );
       const odr = packedRow(
@@ -550,7 +550,7 @@ const SHOWER_DOOR: SystemFormula = {
           { pieces: 2, length: openingHeight },
           { pieces: 1, length: openingWidth },
         ],
-        SHOWER_STOCK,
+        index === 0 ? showerStock(96, 118) : showerStock(96, 118, 138),
         'two heights and one length of the opening',
       );
       const odrLength = odr.bars.reduce((sum, bar) => sum + bar, 0);

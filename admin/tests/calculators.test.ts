@@ -180,14 +180,14 @@ test('shower cubicle door: sizes, range and material list as Vimalnath gave them
   assert.deepEqual(list(result), {
     // 2072 + 858 mm in each 118″ bar.
     Vertical: '2 nos (118″ · 3.00 m)',
-    // 2100 + 900 mm in a 138″ bar, the other 2100 mm in a 96″ bar.
-    ODR: '1 nos (96″ · 2.44 m) + 1 nos (138″ · 3.51 m)',
+    // Up to a 96″ cutting height the ODR comes from 96″ and 118″ bars only: 2100 + 900 mm is over 118″, so three 96″.
+    ODR: '3 nos (96″ · 2.44 m)',
     'Shutter Connector': '4 nos',
     'ODR Connector': '2 nos',
     'Aluminium Hinges': '4 nos',
     Gasket: '2 nos (8mm)',
-    // 96″ + 138″ = 19.5 ft, rounded up.
-    'Bubble + Inner Gasket': '20 ft',
+    // 3 × 96″ = 24 ft.
+    'Bubble + Inner Gasket': '24 ft',
     'Towel Bar with Handle': '1 set',
   });
 
@@ -199,6 +199,9 @@ test('shower cubicle door: sizes, range and material list as Vimalnath gave them
   assert.equal(tall['Bubble + Inner Gasket'], '31 ft');
   // The smallest fits 96″ bars.
   assert.equal(list(plan('Door', 500, 1800)).Vertical, '2 nos (96″ · 2.44 m)');
+  // A 2438 mm cutting height is up to 96″: no 138″ ODR bars. One more mm and 138″ ones may be used.
+  assert.equal(list(plan('Door', 750, 2466)).ODR, '1 nos (96″ · 2.44 m) + 2 nos (118″ · 3.00 m)');
+  assert.equal(list(plan('Door', 750, 2467)).ODR, '1 nos (118″ · 3.00 m) + 1 nos (138″ · 3.51 m)');
 
   for (const [width, height] of [[499, 2000], [1001, 2000], [800, 1799], [800, 3001]] as const) assert.ok('error' in computeGlassPlan('Door', width, height, 1));
   assert.equal(planTitle('Door'), 'Shower Cubicle · Door');
