@@ -96,8 +96,14 @@ const CONNECTION_KEY = 'vimalnath:admin-connection:v1';
 const OUTBOX_KEY = 'vimalnath:admin-outbox:v1';
 const ORDERS_KEY = 'vimalnath:orders';
 const PROFILE_KEY = 'vimalnath:profile';
-// Built in; a development build points at a local server with EXPO_PUBLIC_SHOP_URL in .env.
-const SHOP_URL = process.env.EXPO_PUBLIC_SHOP_URL || 'https://vimalnath-admin.shoaibk-mca2024.workers.dev';
+// The shop's server (the VPS). Built in, the same as eas.json; a development build points at a local server with
+// EXPO_PUBLIC_SHOP_URL in .env.
+const LIVE_SHOP_URL = 'https://admin.94-103-163-234.sslip.io';
+const SHOP_URL = process.env.EXPO_PUBLIC_SHOP_URL || LIVE_SHOP_URL;
+// Addresses the same server had before. The old Cloudflare address only passes calls on to the VPS, with the same
+// accounts and orders, so a phone linked through it carries on at the VPS with its login and anything waiting to send.
+const FORMER_SHOP_URLS = ['https://vimalnath-admin.shoaibk-mca2024.workers.dev'];
+const movedShopUrl = (url: string | undefined) => (url && FORMER_SHOP_URLS.includes(url) ? LIVE_SHOP_URL : url);
 const MAX_EVENTS = 400;
 const MAX_QUEUE_CHARACTERS = 750_000;
 const DEFAULT: AdminConnection = { enabled: false, baseUrl: '', deviceToken: '', activitySharing: false, allowLocalHttp: false };
@@ -147,12 +153,13 @@ export function initializeAdminSync(): Promise<void> {
     try {
       const [savedConnection, savedQueue] = await Promise.all([AsyncStorage.getItem(CONNECTION_KEY), AsyncStorage.getItem(OUTBOX_KEY)]);
       if (savedConnection) connection = { ...DEFAULT, ...JSON.parse(savedConnection) };
+      connection = { ...connection, baseUrl: movedShopUrl(connection.baseUrl) ?? '' };
       if (savedQueue) {
         const saved = JSON.parse(savedQueue) as Outbox;
         if (!saved || !Array.isArray(saved.events) || saved.events.some((event) => !event.eventId || !['orders', 'profile', 'activity'].includes(event.path))) {
           throw new Error('The saved sync queue needs recovery. Local orders are still available.');
         }
-        outbox = saved;
+        outbox = { ...saved, baseUrl: movedShopUrl(saved.baseUrl) };
       }
       if (!outbox.deviceId) {
         outbox = { ...outbox, deviceId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}` };
