@@ -77,6 +77,11 @@ export default function RootLayout() {
                 <Stack.Screen name="folding" />
                 <Stack.Screen name="glass-calculator" />
                 <Stack.Screen name="cart" />
+                <Stack.Screen name="checkout" />
+                {/* After an order is placed there's nothing to go back to: the cart is empty and checkout is done. */}
+                <Stack.Screen name="order-placed/[id]" options={{ gestureEnabled: false }} />
+                <Stack.Screen name="addresses" />
+                <Stack.Screen name="address/[id]" />
                 <Stack.Screen name="notifications" />
                 <Stack.Screen name="notification-settings" />
                 <Stack.Screen name="product/[id]" />

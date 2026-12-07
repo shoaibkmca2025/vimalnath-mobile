@@ -106,6 +106,30 @@ Key relations: a purchase belongs to a supplier and has items pointing at a stoc
 
 Tests: `server/tests/billing.test.ts`, `server/tests/discounts.test.ts`, the counter-bill return in `server/tests/returns.test.ts`, and `admin/tests/billing.test.ts` (the editor's figures match the server's).
 
+## 5c. Notification Center (built)
+
+**Inbox** (`server/src/notify.ts`, migration 033). Every notification is a `notifications` row for one customer account or one staff member, written in the same transaction as the change behind it (`notifyCustomer`, `notifyStaff`) with an `event_key` unique per person, so a retried change never notifies twice. The unread count and the app's icon badge come from these rows, never from a count kept on a phone.
+
+- **Events**: orders (placed, received, confirmed, packed, dispatched, delivered, cancelled, changed, requests and answers), payments (received, invoice paid, recorded for staff), GST invoices, returns and credit notes, stock crossing to low or out, purchases received, discount requests and decisions, new and changed customers, and announcements from the admin. Wording comes from the templates on the Notifications page.
+- **Phones**: `app_sessions` lets one account stay logged in on several phones; each session's `device_tokens` (FCM, Expo, or browser push) go when that phone logs out or FCM reports the token gone. Delivery goes through FCM HTTP v1 when `FCM_SERVICE_ACCOUNT` is set, and each try is in `notification_log`. Android channels follow the customer's category, sound and vibration choices; payment, billing and return alerts are hidden on the lock screen.
+- **App**: Notification Center (filters, search, read, read all, delete), Notification Settings (categories, sound, vibration; Android 13 permission), taps open the order or the inbox.
+- **Admin**: the bell and Notification Center for every role; Notifications page with delivery setup, templates, the delivery log, devices, announcements and payment reminder settings.
+- **Scheduled**: payment reminders (hourly; **off by default**, `notification_settings.payment_reminders`) and retention (daily) run from the minutely notifier through `scheduled_runs`.
+- **Needs**: Firebase project. `google-services.json` in `android/app/` (the Gradle plugin is applied only when it exists) and the service account JSON as `FCM_SERVICE_ACCOUNT` on the server. Without them everything works except alerts on phones.
+
+Tests: `server/tests/notification-center.test.ts`, `server/tests/notifications.test.ts`, `server/tests/app-users.test.ts`.
+
+## 5d. Checkout and delivery addresses (built)
+
+**Accounts** (migration 034). Signup asks for the shop: name (required), GSTIN (optional, checked, its state code fills the state), and the shop's address (line, area, landmark, city, state, PIN). The address becomes the account's default delivery address. Older accounts are asked for what's missing once, at checkout. The User screen edits the same details.
+
+- **Address book** (`server/src/addresses.ts`, `customer_addresses`): shop, home, site or other, with receiver, contacts, site name and one default per account. App: My Saved Addresses (add, edit, set default, delete).
+- **Checkout** (`app/checkout.tsx`): ordering as (from the profile), deliver to a saved address, a saved one changed for this order only, or another address or site (optionally saved), delivery instructions, items with MRP and the GST inside them (rates from the shop's products), and one Place Order (a second tap does nothing; the order is queued once and the server takes it once). Then the Order Placed screen.
+- **The order keeps a copy** of where it goes (`orders.delivery` and `delivery_*` columns, `delivery_address_id`), so later changes to the address book never move it. The notes also carry the address for shop servers from before checkout. The server reads the delivery leniently: a bad field is dropped rather than refusing the order, because a refused event stops the phone's queue.
+- **Admin**: the order shows a Delivery card (saved, this order only, or site; receiver, contacts, address, instructions, call) and the customer's shop, mobile, GSTIN and address; the orders list shows where each order goes.
+
+Tests: `server/tests/checkout.test.ts`.
+
 ## 5a. Returns & Replacements (built)
 
 **Customer returns** (`server/src/returns.ts`, `/v1/admin/returns`). A return comes from a delivered order, or from a finalized counter bill, and copies each line as it was sold: from the posted tax invoice when there is one (rate before GST, HSN, the line's own CGST/SGST/IGST, a whole line giving back exactly its tax), otherwise at the price billed. Only what was sold less what other returns (not rejected or cancelled) already take can come back.

@@ -1,42 +1,69 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AddressFields, addressErrors, type AddressDraft, type AddressErrors } from '@/components/AddressFields';
 import { Button } from '@/components/Button';
+import { InsetGroup } from '@/components/InsetGroup';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
 import { useLogOut } from '@/hooks/useLogOut';
-import { enqueueAdminProfile } from '@/lib/admin-sync';
+import { fetchAccount, saveProfile, savedProfile, type Profile } from '@/lib/admin-sync';
 import { formatPhone, isFullPhone } from '@/lib/format';
+import { gstinProblem, HOME_STATE } from '@/lib/india';
 import { pickProfilePhoto, saveProfilePhoto, useProfilePhoto } from '@/lib/profile-photo';
 import { useAppUI } from '@/providers/AppUIProvider';
 import { colors, type } from '@/theme';
 
-const PROFILE_KEY = 'vimalnath:profile';
+type Form = Required<Profile>;
+const EMPTY: Form = { name: '', business: '', phone: '', email: '', city: '', gstin: '', addressLine: '', area: '', landmark: '', state: '', pincode: '' };
 
-type Profile = { name: string; business: string; phone: string; email: string; city: string };
-const EMPTY: Profile = { name: '', business: '', phone: '', email: '', city: '' };
+const filled = (profile: Profile | null): Form => {
+  const form = { ...EMPTY, ...Object.fromEntries(Object.entries(profile ?? {}).filter(([, value]) => typeof value === 'string')) } as Form;
+  // A number saved before phones were checked is shown the new way, e.g. +91 98220-12345 → 98220 12345.
+  return { ...form, phone: formatPhone(form.phone), state: form.state || HOME_STATE };
+};
 
-/** The person using the app; shared with the shop so it knows who is ordering. */
+/** The address part of the profile, in the shape the address fields use. */
+const addressOf = (form: Form): AddressDraft => ({ addressLine: form.addressLine, area: form.area, landmark: form.landmark, city: form.city, state: form.state, pincode: form.pincode });
+
+/** The person using the app and their shop; shared with the shop so it knows who is ordering, and bills to the right GSTIN. */
 export default function UserScreen() {
   const { showToast } = useAppUI();
-  const [profile, setProfile] = useState<Profile>(EMPTY);
+  const [profile, setProfile] = useState<Form>(EMPTY);
   const [phoneDone, setPhoneDone] = useState(false);
+  const [errors, setErrors] = useState<AddressErrors & { gstin?: string; business?: string }>({});
+  const [saving, setSaving] = useState(false);
   const phoneOk = !profile.phone || isFullPhone(profile.phone);
 
   useEffect(() => {
-    AsyncStorage.getItem(PROFILE_KEY)
-      // A number saved before phones were checked is shown the new way, e.g. +91 98220-12345 → 98220 12345.
-      .then((raw) => {
-        if (!raw) return;
-        const saved = { ...EMPTY, ...JSON.parse(raw) } as Profile;
-        setProfile({ ...saved, phone: formatPhone(saved.phone) });
-      })
-      .catch(() => {});
+    let live = true;
+    // What this phone last saw first, then the shop's copy (which has anything changed in the office).
+    void savedProfile().then((saved) => live && saved && setProfile(filled(saved)));
+    fetchAccount().then(
+      ({ profile: fresh }) => live && setProfile(filled(fresh)),
+      () => {}, // Offline, or a shop server from before addresses: what's on the phone stays.
+    );
+    return () => {
+      live = false;
+    };
   }, []);
 
-  const set = (key: keyof Profile) => (value: string) => setProfile((current) => ({ ...current, [key]: value }));
+  const set = (key: keyof Form) => (value: string) => {
+    setProfile((current) => ({ ...current, [key]: key === 'gstin' ? value.toUpperCase().replace(/\s/g, '') : value }));
+    setErrors((current) => ({ ...current, [key]: undefined }));
+  };
+
+  const changeAddress = (next: AddressDraft) => {
+    setProfile((current) => ({ ...current, ...next }));
+    setErrors((current) => {
+      const cleared = { ...current };
+      for (const key of Object.keys(next) as (keyof AddressDraft)[]) cleared[key] = undefined;
+      return cleared;
+    });
+  };
 
   const save = async () => {
     if (!phoneOk) {
@@ -44,12 +71,24 @@ export default function UserScreen() {
       showToast('Enter all 10 digits of the mobile number.');
       return;
     }
+    // The shop's address can be left empty (checkout asks for it), but once started it has to be whole.
+    const address = addressOf(profile);
+    const started = [address.addressLine, address.area, address.landmark, address.pincode].some((part) => part.trim());
+    const found = { ...(started ? addressErrors(address) : {}), gstin: gstinProblem(profile.gstin) };
+    if (Object.values(found).some(Boolean)) {
+      setErrors(found);
+      showToast('Check the highlighted details.');
+      return;
+    }
+    setSaving(true);
     try {
-      await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
-      void enqueueAdminProfile(profile);
+      const trimmed = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, value.trim()])) as Form;
+      await saveProfile(trimmed);
       showToast('Your details are saved.');
     } catch {
       showToast('Couldn’t save your details. Try again.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -76,7 +115,7 @@ export default function UserScreen() {
         </View>
         <View style={styles.flex}>
           <Text style={type.headline}>{profile.name.trim() || 'Your name'}</Text>
-          <Text style={styles.muted}>{profile.business.trim() || 'Business name'}</Text>
+          <Text style={styles.muted}>{profile.business.trim() || 'Shop name'}</Text>
         </View>
       </View>
 
@@ -85,9 +124,17 @@ export default function UserScreen() {
         <Button label="Choose Photo" icon="images-outline" size="medium" variant="gray" onPress={() => void changePhoto('library')} style={styles.flex} />
       </View>
 
+      <InsetGroup>
+        <LinkRow icon="location" color={colors.tint} label="My Saved Addresses" detail="Shop, home, sites" to="/addresses" />
+        <LinkRow icon="receipt" color={colors.green} label="My Orders" to="/orders" />
+        <LinkRow icon="notifications" color={colors.red} label="Notification Settings" to="/notification-settings" />
+      </InsetGroup>
+
+      <Text style={styles.section} accessibilityRole="header">
+        You
+      </Text>
       <View style={styles.fields}>
-        <TextField label="Name" value={profile.name} onChangeText={set('name')} placeholder="Full name" autoComplete="name" textContentType="name" />
-        <TextField label="Business" value={profile.business} onChangeText={set('business')} placeholder="Business or firm name" textContentType="organizationName" />
+        <TextField label="Name" value={profile.name} onChangeText={set('name')} placeholder="Full name" autoComplete="name" textContentType="name" autoCapitalize="words" />
         <TextField
           label="Phone"
           value={profile.phone}
@@ -109,12 +156,32 @@ export default function UserScreen() {
           autoComplete="email"
           textContentType="emailAddress"
         />
-        <TextField label="City" value={profile.city} onChangeText={set('city')} placeholder="City" textContentType="addressCity" />
       </View>
 
-      <Button label="Save" onPress={save} />
+      <Text style={styles.section} accessibilityRole="header">
+        Your Shop
+      </Text>
+      <Text style={styles.sectionNote}>Printed on your GST bills. Deliveries go to your saved addresses.</Text>
+      <View style={styles.fields}>
+        <TextField label="Shop name" value={profile.business} onChangeText={set('business')} placeholder="Shop or firm name" textContentType="organizationName" autoCapitalize="words" />
+        <TextField label="GSTIN (optional)" value={profile.gstin} onChangeText={set('gstin')} error={errors.gstin} placeholder="e.g. 27AAPFU0939F1ZV" autoCapitalize="characters" autoCorrect={false} maxLength={15} />
+        <AddressFields value={addressOf(profile)} onChange={changeAddress} errors={errors} lineLabel="Shop address" />
+      </View>
+
+      <Button label="Save" onPress={() => void save()} loading={saving} />
       <Button label="Log Out" icon="log-out-outline" variant="gray" destructive loading={loggingOut} loadingLabel="Logging out…" onPress={confirmLogOut} style={styles.logOut} />
     </Screen>
+  );
+}
+
+function LinkRow({ icon, color, label, detail, to }: { icon: 'location' | 'receipt' | 'notifications'; color: string; label: string; detail?: string; to: Href }) {
+  return (
+    <Pressable onPress={() => router.push(to)} accessibilityRole="button" style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+      <Ionicons name={icon} size={20} color={color} />
+      <Text style={styles.rowLabel}>{label}</Text>
+      {detail ? <Text style={styles.rowDetail}>{detail}</Text> : null}
+      <Ionicons name="chevron-forward" size={18} color={colors.tertiaryLabel} />
+    </Pressable>
   );
 }
 
@@ -123,8 +190,14 @@ const styles = StyleSheet.create({
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 24 },
   avatar: { width: 60, height: 60, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tint, borderRadius: 30 },
   logOut: { marginTop: 12 },
-  photoButtons: { flexDirection: 'row', gap: 10, marginBottom: 24 },
+  photoButtons: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   avatarText: { ...type.title3, color: colors.white },
   muted: { ...type.subheadline, marginTop: 2, color: colors.secondaryLabel },
-  fields: { gap: 16, marginBottom: 28 },
+  section: { ...type.headline, marginTop: 8, marginBottom: 4 },
+  sectionNote: { ...type.footnote, marginBottom: 12, color: colors.secondaryLabel },
+  fields: { gap: 16, marginTop: 8, marginBottom: 28 },
+  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
+  rowPressed: { backgroundColor: colors.fill },
+  rowLabel: { ...type.body, flex: 1 },
+  rowDetail: { ...type.subheadline, color: colors.secondaryLabel },
 });

@@ -157,7 +157,6 @@ export default function CheckoutScreen() {
     }
     placed.current = true;
     setPlacing(true);
-    const saved = choice.kind === 'saved' ? addresses?.find((one) => one.id === choice.id) : undefined;
     const delivery: Delivery = {
       type: choice.kind === 'saved' && !choice.edited ? 'saved' : recipient.siteName.trim() ? 'site' : 'temporary',
       addressId: choice.kind === 'saved' && !choice.edited ? choice.id : undefined,
@@ -183,7 +182,7 @@ export default function CheckoutScreen() {
       delivery,
     });
     clear();
-    router.replace({ pathname: '/order-placed/[id]', params: { id: order.id, saved: saved ? '1' : '' } });
+    router.replace({ pathname: '/order-placed/[id]', params: { id: order.id } });
   };
 
   if (!lines.length && !placing)
@@ -378,7 +377,7 @@ function CompleteProfile({ value, onChange, onDone }: { value: Profile; onChange
 const styles = StyleSheet.create({
   loading: { marginVertical: 16 },
   flex: { flex: 1, minWidth: 0 },
-  alert: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 16, marginHorizontal: 16, padding: 14, borderRadius: 12, backgroundColor: colors.orangeFill },
+  alert: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 16, padding: 14, borderRadius: 12, backgroundColor: colors.orangeFill },
   alertText: { ...type.subheadline, color: colors.label },
   alertButton: { alignSelf: 'flex-start', marginTop: 10 },
   newRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16 },
@@ -388,7 +387,7 @@ const styles = StyleSheet.create({
   newDetail: { ...type.subheadline, color: colors.secondaryLabel },
   pressed: { backgroundColor: colors.fill },
   inlineButton: { alignSelf: 'flex-start', marginTop: -8, marginBottom: 12, marginLeft: 8 },
-  form: { gap: 12, marginBottom: 20, paddingHorizontal: 16 },
+  form: { gap: 12, marginBottom: 20 },
   formTitle: { ...type.headline },
   tempNote: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 10, backgroundColor: colors.orangeFill },
   tempText: { ...type.footnote, flex: 1, color: colors.orange, fontWeight: '600' },

@@ -277,7 +277,7 @@ function PhoneAlerts({ access, onChange }: { access: NotificationAccess; onChang
 
 const styles = StyleSheet.create({
   loading: { marginTop: 48 },
-  controls: { gap: 12, marginBottom: 16, paddingHorizontal: 16 },
+  controls: { gap: 12, marginBottom: 16 },
   chips: { gap: 8, paddingRight: 8 },
   chip: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.card },
   chipSelected: { backgroundColor: colors.tint },

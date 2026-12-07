@@ -283,7 +283,7 @@ export async function logOut(): Promise<void> {
   await request({ ...connection }, 'logout', {});
   await locked(async () => {
     // Orders go before the account: if the app stops in between, no other account can pick them up.
-    // Also the last delivery address (PlaceOrderSheet), so the next account on this phone doesn't see it.
+    // Also the last delivery address the old order sheet kept, so the next account on this phone doesn't see it.
     await AsyncStorage.multiRemove([ORDERS_KEY, PROFILE_KEY, 'vimalnath:delivery-address']);
     connection = { ...DEFAULT };
     outbox = { deviceId: outbox.deviceId, events: [] };
