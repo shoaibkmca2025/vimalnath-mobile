@@ -1,4 +1,4 @@
-import { formatInchSizeLH, formatSizeLH } from '@/lib/format';
+import { formatInches, formatInchSizeLH, formatSizeLH } from '@/lib/format';
 import { escapeHtml } from '@/lib/pdf-html';
 
 import type { GlassPlanResult } from './glass-calculator';
@@ -77,14 +77,9 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
           </div>
           <div class="meta">
             <div><b>Generated</b> ${escapeHtml(generatedOn)}</div>
-            <div><b>${result.door ? 'Full size' : 'Opening'}</b> ${formatSizeLH(result.openingWidth, result.openingHeight)}</div>
+            <div><b>${result.doorLength ? 'Full size' : 'Opening'}</b> ${formatSizeLH(result.openingWidth, result.openingHeight)}</div>
             <div>${escapeHtml(formatInchSizeLH(result.openingWidth, result.openingHeight))}</div>
-            ${
-              result.door
-                ? `<div><b>Door</b> ${formatSizeLH(result.door.width, result.door.height)}</div>
-            <div>${escapeHtml(formatInchSizeLH(result.door.width, result.door.height))}</div>`
-                : ''
-            }
+            ${result.doorLength ? `<div><b>Door length</b> ${result.doorLength} mm · ${escapeHtml(formatInches(result.doorLength))}</div>` : ''}
           </div>
         </div>
 

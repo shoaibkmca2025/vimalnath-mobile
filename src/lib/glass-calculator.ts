@@ -20,8 +20,8 @@ export type GlassPlanResult = {
   warning?: string;
   /** An installation reminder shown with the results and in the PDF, e.g. about the wall pocket. */
   notice?: string;
-  /** The door size entered, for a layout sized from the full opening and the door in it (Fix + Door). */
-  door?: { width: number; height: number };
+  /** The door length entered, for a layout sized from the full opening and its door's length (Fix + Door). */
+  doorLength?: number;
   /**
    * Each panel's sizes when the panels differ, in the layout's order, e.g. the fix and the door of Fix + Door. The
    * single cutting and glass sizes above are then the door's.
@@ -585,41 +585,35 @@ type Size = { width: number; height: number };
 type PlanOutcome = { result: GlassPlanResult } | { error: string };
 
 /**
- * A layout sized from the full opening and the door in it, e.g. Fix + Door, where the fix takes the rest of the
- * length. `doorRange` is the door's allowed size; `plan` checks the full size against it.
+ * A layout sized from the full opening and the length of the door in it, e.g. Fix + Door, where the fix takes the rest
+ * of the length. `range` is the door's length and the full height allowed; `plan` checks the full length.
  */
-type DoorSizedFormula = { doorRange: SizeRange; plan: (full: Size, door: Size) => PlanOutcome };
+type DoorLengthFormula = { range: SizeRange; plan: (full: Size, doorLength: number) => PlanOutcome };
 
 /** "500 mm (19 11/16″)": the shower's size messages give both, whichever unit was typed. */
 const mmAndInches = (mm: number) => `${mm} mm (${formatInches(mm)})`;
 
-const SHOWER_DOOR_RANGE: SizeRange = { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 3000 };
-
 /**
  * Shower Enclosure, Fix + Door, as specified by Vimalnath (8 Dec 2026), from the full length and height and the door's
- * length (500–1000 mm) and height (1800–3000 mm). Fix cutting size = full length − door length × full height, glass
- * 23 mm smaller each way; door cutting size = door length − 57.525 × door height − 44, glass 21 mm smaller each way.
- * The shop's two cases (full height up to 96″, and up to 118″) have the same material list, so the full height can be
- * up to 118″. Vertical, the same profile for the door's frame and the fix's (two heights and two lengths of each),
- * from 96″, 118″ and 138″ bars; ODR (two full heights and the door's length, as entered) from 96″ and 118″ bars; both
- * by the bar optimizer. Not given by the shop, so taken as: the door no taller than the full height, the fix glass
- * above zero and the fix no longer than a 138″ bar; and, as for Door, one gasket per vertical bar and the bubble and
- * inner gasket as long as the ODR bars, in feet.
+ * length: door length 500–1000 mm, height 1800–3000 mm. Fix cutting size = full length − door length × full height,
+ * glass 23 mm smaller each way; door cutting size = door length − 57.525 × full height − 44, glass 21 mm smaller each
+ * way. The shop's two cases (full height up to 96″, and up to 118″) have the same material list: Vertical, the same
+ * profile for the door's frame and the fix's (two heights and two lengths of each), from 96″, 118″ and 138″ bars; ODR
+ * (two full heights and the door's length, as entered) from 96″ and 118″ bars; both by the bar optimizer. So the
+ * height stops at 118″ (2997 mm): a taller ODR height doesn't fit a 118″ bar. Not given by the shop, so taken as: the
+ * fix glass above zero and the fix no longer than a 138″ bar; and, as for Door, one gasket per vertical bar and the
+ * bubble and inner gasket as long as the ODR bars, in feet.
  */
-const SHOWER_FIX_DOOR: DoorSizedFormula = {
-  doorRange: SHOWER_DOOR_RANGE,
-  plan: (full, door) => {
-    const range = SHOWER_DOOR_RANGE;
-    if (door.width < range.minWidth || door.width > range.maxWidth || door.height < range.minHeight || door.height > range.maxHeight) {
+const SHOWER_FIX_DOOR: DoorLengthFormula = {
+  range: { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: Math.floor(118 * INCH) },
+  plan: (full, doorLength) => {
+    const range = SHOWER_FIX_DOOR.range;
+    if (doorLength < range.minWidth || doorLength > range.maxWidth || full.height < range.minHeight || full.height > range.maxHeight) {
       return {
-        error: `Door length must be ${mmAndInches(range.minWidth)} – ${mmAndInches(range.maxWidth)} and door height ${mmAndInches(range.minHeight)} – ${mmAndInches(range.maxHeight)}.`,
+        error: `Door length must be ${mmAndInches(range.minWidth)} – ${mmAndInches(range.maxWidth)} and height ${mmAndInches(range.minHeight)} – ${mmAndInches(range.maxHeight)}.`,
       };
     }
-    const maxHeight = 118 * INCH;
-    if (full.height < door.height || full.height > maxHeight) {
-      return { error: `Full height must be from the door’s height, ${mmAndInches(door.height)}, up to ${mmAndInches(Math.floor(maxHeight))}.` };
-    }
-    const fixLength = full.width - door.width;
+    const fixLength = full.width - doorLength;
     if (fixLength <= 23) return { error: 'Full length must be more than the door’s length + 23 mm, to leave room for the fix glass.' };
     const longestBar = 138 * INCH;
     if (fixLength > longestBar) {
@@ -627,7 +621,7 @@ const SHOWER_FIX_DOOR: DoorSizedFormula = {
     }
 
     const fix = { cuttingWidth: fixLength, cuttingHeight: full.height };
-    const doorCutting = { cuttingWidth: Math.round(door.width - 57.525), cuttingHeight: door.height - 44 };
+    const doorCutting = { cuttingWidth: Math.round(doorLength - 57.525), cuttingHeight: full.height - 44 };
     const panels: PanelSize[] = [
       { name: 'Fix', ...fix, glassWidth: fix.cuttingWidth - 23, glassHeight: fix.cuttingHeight - 23, quantity: 1 },
       { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 },
@@ -649,7 +643,7 @@ const SHOWER_FIX_DOOR: DoorSizedFormula = {
       'ODR',
       [
         { pieces: 2, length: full.height },
-        { pieces: 1, length: door.width },
+        { pieces: 1, length: doorLength },
       ],
       showerStock(96, 118),
       'two full heights and one door length, as entered',
@@ -659,7 +653,7 @@ const SHOWER_FIX_DOOR: DoorSizedFormula = {
       result: {
         openingWidth: full.width,
         openingHeight: full.height,
-        door: { width: door.width, height: door.height },
+        doorLength,
         cuttingWidth: doorPanel.cuttingWidth,
         cuttingHeight: doorPanel.cuttingHeight,
         glassWidth: doorPanel.glassWidth,
@@ -681,14 +675,14 @@ const SHOWER_FIX_DOOR: DoorSizedFormula = {
   },
 };
 
-/** Layouts that ask for the door's size as well as the full size, keyed as SYSTEM_FORMULAS below. */
-const DOOR_SIZED_FORMULAS: Record<string, DoorSizedFormula> = {
+/** Layouts that ask for the door's length as well as the full size, keyed as SYSTEM_FORMULAS below. */
+const DOOR_LENGTH_FORMULAS: Record<string, DoorLengthFormula> = {
   'shower:fix + door': SHOWER_FIX_DOOR,
 };
 
-/** Whether the layout asks for its door's length and height as well as the full size (Fix + Door). */
-export function asksDoorSize(systemName: string): boolean {
-  return systemKey(systemName) in DOOR_SIZED_FORMULAS;
+/** Whether the layout asks for its door's length as well as the full length and height (Fix + Door). */
+export function asksDoorLength(systemName: string): boolean {
+  return systemKey(systemName) in DOOR_LENGTH_FORMULAS;
 }
 
 // Formulas keyed by system ("1+0", "2+0", …), with the widest opening each allows. Any system not
@@ -765,10 +759,10 @@ const SYSTEM_FORMULAS: Record<string, SystemFormula> = {
   'shower:door': SHOWER_DOOR,
 };
 
-/** The opening's allowed size; for a layout that asks for its door's size too (asksDoorSize), the door's. */
+/** The opening's allowed size; for a layout that asks for its door's length too (asksDoorLength), the door's length and the height. */
 export function getSystemRange(systemName: string): SizeRange | null {
   const key = systemKey(systemName);
-  return SYSTEM_FORMULAS[key]?.range ?? DOOR_SIZED_FORMULAS[key]?.doorRange ?? null;
+  return SYSTEM_FORMULAS[key]?.range ?? DOOR_LENGTH_FORMULAS[key]?.range ?? null;
 }
 
 function fallbackPlan(width: number, height: number, panelCount: number): GlassPlanResult {
@@ -793,11 +787,11 @@ function fallbackPlan(width: number, height: number, panelCount: number): GlassP
   };
 }
 
-/** `door` is the door's size, for a layout that asks for it (asksDoorSize); width and height are then the full size. */
-export function computeGlassPlan(systemName: string, width: number, height: number, panelCount: number, door?: Size): PlanOutcome {
+/** `doorLength` is the door's length, for a layout that asks for it (asksDoorLength); width and height are then the full size. */
+export function computeGlassPlan(systemName: string, width: number, height: number, panelCount: number, doorLength?: number): PlanOutcome {
   const key = systemKey(systemName);
-  const doorSized = DOOR_SIZED_FORMULAS[key];
-  if (doorSized) return door ? doorSized.plan({ width, height }, door) : { error: 'Enter the door’s length and height as well as the full size.' };
+  const doorSized = DOOR_LENGTH_FORMULAS[key];
+  if (doorSized) return doorLength ? doorSized.plan({ width, height }, doorLength) : { error: 'Enter the door’s length as well as the full length and height.' };
   const formula = SYSTEM_FORMULAS[key];
   if (!formula) return { result: fallbackPlan(width, height, panelCount) };
 

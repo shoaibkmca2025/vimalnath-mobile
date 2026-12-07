@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { useData } from '@/data/useData';
 import type { CutlistSystemId } from '@/data/types';
 import { formatInchSize, formatInches } from '@/generated/app-lib/format';
-import { asksDoorSize, computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
+import { asksDoorLength, computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
 import { formatNumber, plural } from '@/lib/format';
 
 /** From the note on telescopicFormula in the app: Vimalnath checked these four, the rest follow the same rule. */
@@ -31,17 +31,17 @@ function statusOf(name: string, system: string): Status {
   return system === 'shower' || CHECKED.has(systemCode(name)) ? 'checked' : 'extended';
 }
 
-type ExampleSize = { width: number; height: number; door?: { width: number; height: number } };
+type ExampleSize = { width: number; height: number; doorLength?: number };
 
 /**
  * A size inside the allowed range, for the worked example: the middle, rounded to 10 mm. A layout that asks for its
- * door's size too (Fix + Door) gets a door in the middle of its range and a full length 600 mm longer, for the fix.
+ * door's length too (Fix + Door) gets a door in the middle of its range and a full length 600 mm longer, for the fix.
  */
 function exampleSize(name: string): ExampleSize {
   const range = getSystemRange(name);
   if (!range) return { width: 600 * parsePanelCount(name), height: 2400 };
   const width = Math.round((range.minWidth + range.maxWidth) / 20) * 10;
-  return asksDoorSize(name) ? { width: width + 600, height: 2400, door: { width, height: 2400 } } : { width, height: 2400 };
+  return asksDoorLength(name) ? { width: width + 600, height: 2400, doorLength: width } : { width, height: 2400 };
 }
 
 /** "L 742 × H 2056", or each panel's when they differ: "Fix L 700 × H 2100 · Door L 742 × H 2056". */
@@ -64,7 +64,7 @@ export default function FormulasPage() {
       db.cutlist.systems.flatMap((system) =>
         (db.cutlist.configurations[system.id] ?? []).map((configuration) => {
           const size = exampleSize(configuration.name);
-          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name), size.door);
+          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name), size.doorLength);
           return {
             system: system.id as CutlistSystemId,
             systemName: system.name,
@@ -217,12 +217,12 @@ export default function FormulasPage() {
                     </td>
                     <td className="num">
                       {row.range
-                        ? `${row.size.door ? 'Door ' : ''}L ${formatNumber(row.range.minWidth)}–${formatNumber(row.range.maxWidth)} × H ${formatNumber(row.range.minHeight)}–${formatNumber(row.range.maxHeight)}`
+                        ? `${row.size.doorLength ? 'Door ' : ''}L ${formatNumber(row.range.minWidth)}–${formatNumber(row.range.maxWidth)} × H ${formatNumber(row.range.minHeight)}–${formatNumber(row.range.maxHeight)}`
                         : 'Any size'}
                     </td>
                     <td className="num">
-                      {row.size.door && 'Full '}L {formatNumber(row.size.width)} × H {formatNumber(row.size.height)}
-                      {row.size.door && ` · Door L ${formatNumber(row.size.door.width)} × H ${formatNumber(row.size.door.height)}`}
+                      {row.size.doorLength && 'Full '}L {formatNumber(row.size.width)} × H {formatNumber(row.size.height)}
+                      {row.size.doorLength && ` · Door L ${formatNumber(row.size.doorLength)}`}
                     </td>
                     <td className="num">{row.example ? sizesOf(row.example, 'cutting') : '—'}</td>
                     <td className="num">{row.example ? sizesOf(row.example, 'glass') : '—'}</td>
@@ -264,16 +264,14 @@ type Row = { name: string; panels: number; range: ReturnType<typeof getSystemRan
 function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (name: string) => void }) {
   const [width, setWidth] = useState(String(row.size.width));
   const [height, setHeight] = useState(String(row.size.height));
-  // Fix + Door is sized from the full opening and the door in it.
-  const [doorWidth, setDoorWidth] = useState(String(row.size.door?.width ?? ''));
-  const [doorHeight, setDoorHeight] = useState(String(row.size.door?.height ?? ''));
+  // Fix + Door is sized from the full opening and the door's length.
+  const [doorWidth, setDoorWidth] = useState(String(row.size.doorLength ?? ''));
   const w = Number(width);
   const h = Number(height);
   const dw = Number(doorWidth);
-  const dh = Number(doorHeight);
-  const ready = w > 0 && h > 0 && (!row.size.door || (dw > 0 && dh > 0));
-  const door = row.size.door ? { width: Math.round(dw), height: Math.round(dh) } : undefined;
-  const outcome = ready ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels, door) : null;
+  const asksDoor = row.size.doorLength !== undefined;
+  const ready = w > 0 && h > 0 && (!asksDoor || dw > 0);
+  const outcome = ready ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels, asksDoor ? Math.round(dw) : undefined) : null;
   const result: GlassPlanResult | null = outcome && 'result' in outcome ? outcome.result : null;
   // The shop calls the opening's width its length, in every system (as the app's calculator does).
   const widthLabel = 'Length';
@@ -285,7 +283,7 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
         <SelectField label="Configuration" value={row.name} onChange={(event) => onPick(event.target.value)} options={names.map((name) => ({ value: name, label: name }))} />
         <div className="form-grid">
           <TextField
-            label={row.size.door ? `Full ${widthLabel.toLowerCase()}` : widthLabel}
+            label={asksDoor ? `Full ${widthLabel.toLowerCase()}` : widthLabel}
             type="number"
             inputMode="numeric"
             min={1}
@@ -295,7 +293,7 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
             hint={w > 0 ? formatInches(w) : undefined}
           />
           <TextField
-            label={row.size.door ? 'Full height' : 'Height'}
+            label={asksDoor ? 'Full height' : 'Height'}
             type="number"
             inputMode="numeric"
             min={1}
@@ -304,34 +302,22 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
             onChange={(event) => setHeight(event.target.value)}
             hint={h > 0 ? formatInches(h) : undefined}
           />
-          {row.size.door && (
-            <>
-              <TextField
-                label={`Door ${widthLabel.toLowerCase()}`}
-                type="number"
-                inputMode="numeric"
-                min={1}
-                suffix="mm"
-                value={doorWidth}
-                onChange={(event) => setDoorWidth(event.target.value)}
-                hint={dw > 0 ? formatInches(dw) : undefined}
-              />
-              <TextField
-                label="Door height"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                suffix="mm"
-                value={doorHeight}
-                onChange={(event) => setDoorHeight(event.target.value)}
-                hint={dh > 0 ? formatInches(dh) : undefined}
-              />
-            </>
+          {asksDoor && (
+            <TextField
+              label={`Door ${widthLabel.toLowerCase()}`}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              suffix="mm"
+              value={doorWidth}
+              onChange={(event) => setDoorWidth(event.target.value)}
+              hint={dw > 0 ? formatInches(dw) : undefined}
+            />
           )}
         </div>
         {row.range && (
           <p className="field__hint">
-            Allowed{row.size.door ? ' door' : ''}: L {formatNumber(row.range.minWidth)}–{formatNumber(row.range.maxWidth)} × H {formatNumber(row.range.minHeight)}–
+            Allowed{asksDoor ? ': door' : ':'} L {formatNumber(row.range.minWidth)}–{formatNumber(row.range.maxWidth)} × H {formatNumber(row.range.minHeight)}–
             {formatNumber(row.range.maxHeight)} mm
           </p>
         )}
@@ -393,8 +379,8 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
                 </dl>
               </div>
               <p className="field__hint">
-                {result.door ? 'Full size' : 'Opening'} L {mm(result.openingWidth)} × H {mm(result.openingHeight)}
-                {result.door && `, door L ${mm(result.door.width)} × H ${mm(result.door.height)}`}.
+                {result.doorLength ? 'Full size' : 'Opening'} L {mm(result.openingWidth)} × H {mm(result.openingHeight)}
+                {result.doorLength && `, door L ${mm(result.doorLength)}`}.
               </p>
             </>
           )}
