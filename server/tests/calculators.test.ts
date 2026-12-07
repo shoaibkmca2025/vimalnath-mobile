@@ -183,3 +183,32 @@ test('migration 041: the drawn shower tiles replace the hinged-door pictures and
     ['T Type: Fix + Door + Door + Fix + Back Fix', '/media/images/shower/tiles/t-type.jpg'],
   ]);
 });
+
+test('migration 042: the shower system becomes the Shower Enclosure with the redrawn pictures, once, and staff changes stay', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/042_shower_enclosure.sql', import.meta.url), 'utf8');
+  const shower = async () => {
+    const { cutlist } = await read();
+    const system = cutlist.systems.find((entry) => entry.id === 'shower')!;
+    return { name: system.name, subtitle: system.subtitle, layouts: cutlist.configurations.shower.map((layout) => [layout.name, layout.image]) };
+  };
+  await sql`update cutlist_systems set name = '16 × 35 Shower Cubicle', subtitle = 'Glass shower enclosure' where id = 'shower'`;
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  assert.deepEqual(await shower(), {
+    name: 'Shower Enclosure',
+    subtitle: 'Hinged glass doors',
+    layouts: [
+      ['Door', '/media/images/shower/enclosure/door.jpg'],
+      ['Double Door', '/media/images/shower/enclosure/double-door.jpg'],
+      ['Fix + Door', '/media/images/shower/enclosure/fix-door.jpg'],
+      ['Fix + Door + Fix', '/v1/media/0123456789abcdef01234567.webp'],
+      ['L Type: Fix + Door + Back Fix', '/media/images/shower/enclosure/l-type.jpg'],
+      ['T Type: Fix + Door + Door + Fix + Back Fix', '/media/images/shower/enclosure/t-type.jpg'],
+    ],
+  });
+
+  await sql`update cutlist_systems set name = 'Glass Shower', subtitle = 'Frameless' where id = 'shower'`;
+  await sql.unsafe(migration);
+  const { name, subtitle } = await shower();
+  assert.deepEqual({ name, subtitle }, { name: 'Glass Shower', subtitle: 'Frameless' });
+});

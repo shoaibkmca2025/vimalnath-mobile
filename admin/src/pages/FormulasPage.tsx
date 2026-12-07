@@ -25,7 +25,7 @@ const STATUS: Record<Status, { label: string; tone: 'success' | 'info' | 'warnin
 
 const systemCode = (name: string) => name.match(/\d+\s*\+\s*\d+/)?.[0].replace(/\s+/g, '') ?? '';
 
-/** The shower cubicle's formulas came from Vimalnath layout by layout, so each one there is confirmed. */
+/** The shower enclosure's formulas came from Vimalnath layout by layout, so each one there is confirmed. */
 function statusOf(name: string, system: string): Status {
   if (!getSystemRange(name)) return 'placeholder';
   return system === 'shower' || CHECKED.has(systemCode(name)) ? 'checked' : 'extended';

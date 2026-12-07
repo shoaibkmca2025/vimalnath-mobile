@@ -171,7 +171,7 @@ test('customer links work for names in any language', () => {
   assert.notEqual(customerKey('शर्मा ग्लास'), customerKey('वर्मा ग्लास'));
 });
 
-test('shower cubicle door: sizes, range and material list as Vimalnath gave them', () => {
+test('shower enclosure door: sizes, range and material list as Vimalnath gave them', () => {
   const result = plan('Door', 900, 2100);
   // Cutting length = length − 41.525, cutting height = height − 28; glass 21 mm smaller each way.
   assert.deepEqual([result.cuttingWidth, result.cuttingHeight, result.glassWidth, result.glassHeight, result.glassQuantity], [858, 2072, 837, 2051, 1]);
@@ -204,7 +204,7 @@ test('shower cubicle door: sizes, range and material list as Vimalnath gave them
   assert.equal(list(plan('Door', 750, 2467)).ODR, '1 nos (118″ · 3.00 m) + 1 nos (138″ · 3.51 m)');
 
   for (const [width, height] of [[499, 2000], [1001, 2000], [800, 1799], [800, 3001]] as const) assert.ok('error' in computeGlassPlan('Door', width, height, 1));
-  assert.equal(planTitle('Door'), 'Shower Cubicle · Door');
+  assert.equal(planTitle('Door'), 'Shower Enclosure · Door');
   // The other shower layouts' formulas are still to come, and a folding system with "Door" in its name is unaffected.
   assert.equal(getSystemRange('Fix + Door'), null);
   assert.equal(getSystemRange('T Type: Fix + Door + Door + Fix + Back Fix'), null);

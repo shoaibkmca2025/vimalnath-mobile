@@ -54,7 +54,7 @@ export default function GlassCalculatorScreen() {
   const { name, backLabel, fallbackRoute } = useLocalSearchParams<{ name?: string; backLabel?: string; fallbackRoute?: string }>();
   const systemName = name ?? 'Sliding System';
   const panelCount = parsePanelCount(systemName);
-  // e.g. "Shower Cubicle · Door": a shower layout's own name doesn't say which system it is.
+  // e.g. "Shower Enclosure · Door": a shower layout's own name doesn't say which system it is.
   const title = planTitle(systemName);
   // Vimalnath calls the opening's width its length, in every system.
   const widthLabel = 'Length';

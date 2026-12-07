@@ -27,12 +27,12 @@ export const cutlistSystems: CutlistSystem[] = [
     subtitle: 'Compact folding panels',
     photo: require('../../assets/images/sliding-folding-photo.webp'),
   },
-  // Its layouts are drawn below; their cutting sizes come with the shop's formula.
+  // Its layouts are drawn below; each one's cutting sizes come with the shop's formula for it (Door so far).
   {
     id: 'shower',
-    name: '16 × 35 Shower Cubicle',
-    subtitle: 'Glass shower enclosure',
-    // The shop's photo (8 Dec 2026), portrait, set in the middle of a 4:3 card over a blurred copy so the whole cubicle shows.
+    name: 'Shower Enclosure',
+    subtitle: 'Hinged glass doors',
+    // The shop's photo (8 Dec 2026), portrait, set in the middle of a 4:3 card over a blurred copy so the whole enclosure shows.
     photo: require('../../assets/images/shower-cubicle-photo.webp'),
   },
 ];
@@ -79,15 +79,15 @@ export const foldingConfigurations: FoldingConfiguration[] = [
 
 export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 
-// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py in the same style as the sliding
-// and folding tiles: the front to scale (F on each fix, hinged doors with a handle and towel bar) and the plan below. A
+// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py in the shop's first approved style:
+// the front with FIX and DOOR written on each panel (hinged doors with a handle and towel bar) and the plan below. A
 // back fix runs from the front glass back to the wall: from the end of the door for an L type, from between the two
 // doors for a T type (an upside-down T, making two compartments).
 export const showerConfigurations: ShowerConfiguration[] = [
-  { name: 'Door', image: require('../../assets/images/shower/tiles/door.jpg') },
-  { name: 'Double Door', image: require('../../assets/images/shower/tiles/double-door.jpg') },
-  { name: 'Fix + Door', image: require('../../assets/images/shower/tiles/fix-door.jpg') },
-  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/tiles/fix-door-fix.jpg') },
-  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/tiles/l-type.jpg') },
-  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/tiles/t-type.jpg') },
+  { name: 'Door', image: require('../../assets/images/shower/enclosure/door.jpg') },
+  { name: 'Double Door', image: require('../../assets/images/shower/enclosure/double-door.jpg') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/enclosure/fix-door.jpg') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/enclosure/fix-door-fix.jpg') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/enclosure/l-type.jpg') },
+  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/enclosure/t-type.jpg') },
 ];

@@ -37,12 +37,12 @@ export function parsePanelCount(name: string): number {
   return total > 0 ? total : 1;
 }
 
-/** The Shower Cubicle's layouts: Door, Double Door, Fix + Door, Fix + Door + Fix, L Type: …, T Type: … */
+/** The Shower Enclosure's layouts: Door, Double Door, Fix + Door, Fix + Door + Fix, L Type: …, T Type: … */
 const SHOWER_LAYOUT = /^(door|double door|fix \+ door|fix \+ door \+ fix|[lt] type: .+)$/i;
 
-/** The name for a title or a PDF: a shower layout such as "Door" says it is the shower cubicle's. */
+/** The name for a title or a PDF: a shower layout such as "Door" says it is the shower enclosure's. */
 export function planTitle(name: string): string {
-  return systemKey(name).startsWith('shower:') ? `Shower Cubicle · ${name}` : name;
+  return systemKey(name).startsWith('shower:') ? `Shower Enclosure · ${name}` : name;
 }
 
 /**
@@ -52,7 +52,7 @@ export function planTitle(name: string): string {
  * system with the same count.
  */
 function systemKey(name: string): string {
-  // The 16 × 35 Shower Cubicle's layouts carry no system in their names, so they are known by name.
+  // The Shower Enclosure's layouts carry no system in their names, so they are known by name.
   if (SHOWER_LAYOUT.test(name.trim())) return `shower:${name.trim().toLowerCase()}`;
   const doors = /folding/i.test(name) ? name.match(/(\d+)\s*Door/i) : null;
   if (doors) return `folding:${doors[1]}`;
@@ -488,7 +488,7 @@ const moreDoors = (doors: number): FoldingSpec => ({
 
 const INCH = 25.4;
 
-/** Shower cubicle profile bars of these lengths in inches, each named with its length in metres too. */
+/** Shower enclosure profile bars of these lengths in inches, each named with its length in metres too. */
 const showerStock = (...inches: number[]): Stock => inches.map((bar) => ({ mm: bar * INCH, name: `${bar}″ · ${((bar * INCH) / 1000).toFixed(2)} m` }));
 
 /**
@@ -512,7 +512,7 @@ function packedRow(label: string, cuts: { pieces: number; length: number }[], st
 }
 
 /**
- * 16 × 35 Shower Cubicle, Door, as specified by Vimalnath (8 Dec 2026): length 500–1000 mm, height 1800–3000 mm;
+ * Shower Enclosure, Door, as specified by Vimalnath (8 Dec 2026): length 500–1000 mm, height 1800–3000 mm;
  * cutting length = length − 41.525, cutting height = height − 28; glass 21 mm smaller each way; one glass.
  * The door's frame (vertical profile, the same for its two heights and two lengths) and the ODR around it (two
  * heights and one length of the opening, as entered) come from the bar optimizer: the vertical from 96″, 118″ and
