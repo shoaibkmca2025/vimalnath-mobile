@@ -130,6 +130,15 @@ Tests: `server/tests/notification-center.test.ts`, `server/tests/notifications.t
 
 Tests: `server/tests/checkout.test.ts`.
 
+## 5e. 16 × 35 Shower Cubicle in the Cutlist (card built, formula to come)
+
+A fourth Cutlist system, `shower` (migration 036). The shop is sending its layouts, cutting-size rule and material list; until they arrive its card opens a "Cutting Sizes Coming Soon" page with a Call the Shop button, and the card shows a drawing until a photo is added in the admin (Cutlist Systems → Shower Cubicle → Edit System).
+
+- Apps from before it open any system they don't know as the folding calculator, so `/v1/app/content` sends only the systems the app lists in `systems=`; apps that send nothing get the first three. Each kind of app gets its own content version.
+- A shop server from before it sends three systems; the app then shows its own shower card.
+
+Tests: `server/tests/sync.test.ts`, `server/tests/calculators.test.ts`.
+
 ## 5a. Returns & Replacements (built)
 
 **Customer returns** (`server/src/returns.ts`, `/v1/admin/returns`). A return comes from a delivered order, or from a finalized counter bill, and copies each line as it was sold: from the posted tax invoice when there is one (rate before GST, HSN, the line's own CGST/SGST/IGST, a whole line giving back exactly its tax), otherwise at the price billed. Only what was sold less what other returns (not rejected or cancelled) already take can come back.
