@@ -17,7 +17,7 @@ type Props = {
   /** This screen's own route, so the glass calculator can return here if it has no back history. */
   ownRoute: string;
   configurations: Configuration[];
-  /** What a tap does instead of opening the glass calculator, for a system whose formula isn’t in the app yet. */
+  /** What a tap does instead of opening the glass calculator, e.g. for a system with some layouts’ formulas still to come. */
   onPick?: (configuration: Configuration) => void;
 };
 

@@ -25,9 +25,10 @@ const STATUS: Record<Status, { label: string; tone: 'success' | 'info' | 'warnin
 
 const systemCode = (name: string) => name.match(/\d+\s*\+\s*\d+/)?.[0].replace(/\s+/g, '') ?? '';
 
-function statusOf(name: string): Status {
+/** The shower cubicle's formulas came from Vimalnath layout by layout, so each one there is confirmed. */
+function statusOf(name: string, system: string): Status {
   if (!getSystemRange(name)) return 'placeholder';
-  return CHECKED.has(systemCode(name)) ? 'checked' : 'extended';
+  return system === 'shower' || CHECKED.has(systemCode(name)) ? 'checked' : 'extended';
 }
 
 /** A size inside the allowed range, for the worked example: the middle, rounded to 10 mm. */
@@ -55,7 +56,7 @@ export default function FormulasPage() {
             name: configuration.name,
             panels: parsePanelCount(configuration.name),
             range: getSystemRange(configuration.name),
-            status: statusOf(configuration.name),
+            status: statusOf(configuration.name, system.id),
             size,
             example: 'result' in outcome ? outcome.result : null,
           };
