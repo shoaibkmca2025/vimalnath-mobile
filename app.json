@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.vimalnath.sales",
+      "googleServicesFile": "./google-services.json",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#F4F7FB",
@@ -45,7 +46,21 @@
       ],
       "expo-image",
       "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#2458e8"
+        }
+      ],
       "./plugins/with-app-font-weight"
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "c154f454-766b-489b-a3f7-9482b2930710"
+      }
+    },
+    "owner": "shoaib97"
   }
 }

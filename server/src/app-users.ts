@@ -219,6 +219,12 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
     return c.json({ loggedOut: true });
   });
 
+  // Google Play's account-deletion rule: the customer deletes their own account (deleteAppAccount).
+  app.delete('/account', async (c) => {
+    await deleteAppAccount(sql, c.get('deviceId'));
+    return c.json({ deleted: true });
+  });
+
   // The app calls this around every sync: customerId pins the phone to one customer, and
   // mobileEventId tells it which of its orders have arrived, so it never sends one twice.
   // `unread` is the number on the app's bell.
@@ -367,6 +373,31 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
   return app;
 }
 
+/**
+ * Deletes an app account: everything personal goes; orders and bills stay, as tax law requires, under "Deleted account"
+ * with no name or contact. Every phone signed in to it is signed out, and the mobile number is free to sign up again.
+ * From the app's Settings, or by the Owner for a customer who asked without the app.
+ */
+export async function deleteAppAccount(sql: Sql, id: number) {
+  await sql.begin(async (tx) => {
+    await tx`delete from app_sessions where account_id = ${id}`;
+    await tx`delete from device_tokens where account_id = ${id}`;
+    await tx`delete from notifications where account_id = ${id}`;
+    await tx`delete from notification_preferences where account_id = ${id}`;
+    await tx`delete from notification_log where device_id = ${id}`;
+    await tx`delete from customer_addresses where account_id = ${id}`;
+    await tx`delete from app_user_photos where device_id = ${id}`;
+    await tx`delete from app_feedback where device_id = ${id}`;
+    await tx`delete from app_events where device_id = ${id} and kind = 'activity'`;
+    await tx`
+      update app_devices set ${tx({
+        label: 'Deleted account', name: '', business: '', phone: '', email: '', city: '', gstin: '', address_line: '', area: '', landmark: '', state: '', pincode: '',
+        login: null, password_hash: null, push_token: null, token_hash: sha256(newToken()), blocked: true, profile_updated_at: new Date(),
+      })}
+      where id = ${id}`;
+  });
+}
+
 /** /v1/admin/app-users: who has the app connected to the shop. Mounted after the staff sign-in check. */
 export function appUserAdminRoutes(sql: Sql) {
   const admin = new Hono<Env>();
@@ -407,6 +438,15 @@ export function appUserAdminRoutes(sql: Sql) {
     if (!row) throw new HTTPException(404, { message: 'That app user does not exist.' });
     // A new password signs out every phone on the account.
     if (password) await sql`delete from app_sessions where account_id = ${id}`;
+    return c.json(await one(id));
+  });
+
+  // A customer who asked for their account to be deleted without the app (delete-account.html): the Owner does it.
+  admin.delete('/:id/account', only('owner'), async (c) => {
+    const id = parse(AppUserId, c.req.param('id'));
+    const [row] = await sql`select id from app_devices where id = ${id}`;
+    if (!row) throw new HTTPException(404, { message: 'That app user does not exist.' });
+    await deleteAppAccount(sql, id);
     return c.json(await one(id));
   });
 
