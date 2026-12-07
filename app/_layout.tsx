@@ -75,6 +75,7 @@ export default function RootLayout() {
                 <Stack.Screen name="telescopic" />
                 <Stack.Screen name="synchronized" />
                 <Stack.Screen name="folding" />
+                <Stack.Screen name="shower" />
                 <Stack.Screen name="glass-calculator" />
                 <Stack.Screen name="cart" />
                 <Stack.Screen name="checkout" />

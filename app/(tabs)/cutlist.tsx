@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { FoldingIllustration } from '@/components/FoldingIllustration';
 import { Screen } from '@/components/Screen';
+import { ShowerIllustration } from '@/components/ShowerIllustration';
 import type { CutlistSystem } from '@/data/cutlist';
 import { useAppContent } from '@/lib/content-sync';
 import { colors, radius, type } from '@/theme';
@@ -14,6 +15,7 @@ export default function CutlistScreen() {
   const open = (system: CutlistSystem) => {
     if (system.id === 'telescopic') router.push('/telescopic');
     else if (system.id === 'synchronized') router.push('/synchronized');
+    else if (system.id === 'shower') router.push('/shower');
     else router.push('/folding');
   };
 
@@ -31,6 +33,8 @@ export default function CutlistScreen() {
             <View style={styles.media}>
               {system.photo ? (
                 <Image cachePolicy="memory-disk" source={system.photo} style={StyleSheet.absoluteFill} contentFit="cover" />
+              ) : system.id === 'shower' ? (
+                <ShowerIllustration />
               ) : (
                 <FoldingIllustration />
               )}

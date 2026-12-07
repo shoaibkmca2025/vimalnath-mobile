@@ -75,7 +75,8 @@ type ServerContent = {
   categories: { id: string; label: string; image: Path; fit: 'cover' | 'contain' }[];
   catalogPages: Record<string, string>;
   priceLists: { number: string; kicker: string; title: string; meta: string; tone: CatalogueTone; url: string }[];
-  cutlist: { systems: { id: CutlistSystem['id']; name: string; subtitle: string; photo: Path }[]; configurations: Record<CutlistSystem['id'], { name: string; image: string }[]> };
+  /** A shop server from before the shower cubicle sends only the first three systems. */
+  cutlist: { systems: { id: CutlistSystem['id']; name: string; subtitle: string; photo: Path }[]; configurations: Partial<Record<CutlistSystem['id'], { name: string; image: string }[]>> };
   sections: Section[];
   banners: { id: string; image: string; kicker: string; headline: string; body: string }[];
   videoSections: VideoSection[];
@@ -95,7 +96,7 @@ const BUILT_IN: AppContent = {
   catalogPages,
   catalogues,
   cutlistSystems,
-  configurations: { telescopic: telescopicConfigurations, synchronized: synchronizedConfigurations, folding: foldingConfigurations },
+  configurations: { telescopic: telescopicConfigurations, synchronized: synchronizedConfigurations, folding: foldingConfigurations, shower: [] },
   sections,
   videoSections: installationVideoSections,
   banners: [1, 2, 3, 4].map((n) => ({
@@ -142,7 +143,10 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
     ...(specs.length ? { specs } : null),
     ...(featured ? { featured } : null),
   }));
-  const configurations = (list: { name: string; image: string }[]) => list.map((item) => ({ name: item.name, image: image(item.image) ?? {} }));
+  const configurations = (list: { name: string; image: string }[] = []) => list.map((item) => ({ name: item.name, image: image(item.image) ?? {} }));
+  const systems: CutlistSystem[] = content.cutlist.systems.map(({ photo, ...system }) => ({ ...system, photo: image(photo) }));
+  // Until the shop server knows the shower cubicle, the app's own card stands in for it.
+  const missing = cutlistSystems.filter((system) => !systems.some((sent) => sent.id === system.id));
   return {
     products,
     stock: content.stock ?? {},
@@ -156,11 +160,12 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
     })),
     catalogPages: Object.fromEntries(Object.entries(content.catalogPages).flatMap(([key, path]) => (image(path) ? [[key, image(path)!]] : []))),
     catalogues: content.priceLists.map(({ url, ...list }) => ({ ...list, ...(url ? { url } : null) })),
-    cutlistSystems: content.cutlist.systems.map(({ photo, ...system }) => ({ ...system, photo: image(photo) })),
+    cutlistSystems: [...systems, ...missing],
     configurations: {
       telescopic: configurations(content.cutlist.configurations.telescopic),
       synchronized: configurations(content.cutlist.configurations.synchronized),
       folding: configurations(content.cutlist.configurations.folding),
+      shower: configurations(content.cutlist.configurations.shower),
     },
     // The bar optimizer needs a section to start from, so an emptied list keeps the app's own.
     sections: content.sections.length ? content.sections : BUILT_IN.sections,
@@ -225,7 +230,9 @@ export function syncContent(): Promise<void> {
     await initializeAdminSync();
     const { connection } = getAdminSyncStatus();
     if (!connection.enabled || !connection.customerId) return;
-    const download = await request<{ version: string; content?: ServerContent }>(connection, `content?have=${encodeURIComponent(saved?.version ?? '')}`);
+    // The cutlist systems this app can open, so the shop sends no card it can't (and every card it can).
+    const systems = cutlistSystems.map((system) => system.id).join(',');
+    const download = await request<{ version: string; content?: ServerContent }>(connection, `content?have=${encodeURIComponent(saved?.version ?? '')}&systems=${systems}`);
     if (!download.content) return;
     const next = { version: download.version, baseUrl: connection.baseUrl, content: download.content };
     apply(next);

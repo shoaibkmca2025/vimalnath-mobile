@@ -52,7 +52,7 @@ const Sections = z
 /** The cutlist and the bar sections, in the order people see them: what the admin edits and what phones download. */
 export async function readCalculators(sql: Sql) {
   const [systems, configurations, sections] = await Promise.all([
-    sql`select id, name, subtitle, photo from cutlist_systems order by sort_order`,
+    sql<{ id: string; name: string; subtitle: string; photo: string | null }[]>`select id, name, subtitle, photo from cutlist_systems order by sort_order`,
     sql`select system_id, name, image from cutlist_configurations order by system_id, sort_order`,
     sql`select code, name, system, bar_mm as bar, dimensions, description from bar_sections order by sort_order`,
   ]);
