@@ -22,9 +22,13 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
         const width = panel ? (kind === 'cutting' ? panel.cuttingWidth : panel.glassWidth) : kind === 'cutting' ? result.cuttingWidth : result.glassWidth;
         const height = panel ? (kind === 'cutting' ? panel.cuttingHeight : panel.glassHeight) : kind === 'cutting' ? result.cuttingHeight : result.glassHeight;
         const note = kind === 'cutting' ? (panel ? '' : 'Per panel') : `Qty ${panel ? panel.quantity : result.glassQuantity}`;
+        // L over the length and H over the height, each with its inches underneath.
         return `${panel ? `<div class="panel">${escapeHtml(panel.name)}</div>` : ''}
-          <div class="value">${formatSizeLH(width, height)}</div>
-          <div class="inches">${escapeHtml(formatInchSizeLH(width, height))}</div>
+          <table class="lh">
+            <tr><th>L</th><th></th><th>H</th></tr>
+            <tr class="value"><td>${width}</td><td>×</td><td>${height} <span class="unit">mm</span></td></tr>
+            <tr class="inches"><td>${escapeHtml(formatInches(width))}</td><td></td><td>${escapeHtml(formatInches(height))}</td></tr>
+          </table>
           ${note ? `<div class="note">${note}</div>` : ''}`;
       })
       .join('');
@@ -51,6 +55,14 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
           section .inches { margin-top: 2px; font-size: 15px; font-weight: 600; color: #5a6b8c; }
           section .note { margin-top: 4px; font-size: 12px; color: #5a6b8c; }
           section .panel { margin-top: 8px; font-size: 14px; font-weight: 700; color: #0b1f4d; }
+          table.lh { border-collapse: collapse; margin-top: 2px; }
+          table.lh th { padding: 0 10px 0 0; font-size: 11px; font-weight: 700; color: #5a6b8c; text-align: left; }
+          table.lh td { padding: 0 10px 0 0; text-align: left; vertical-align: baseline; }
+          table.lh .value td { font-size: 23px; font-weight: 700; }
+          table.lh .value .unit { font-size: 15px; }
+          table.lh .inches td { font-size: 15px; font-weight: 600; color: #5a6b8c; }
+          .cutting table.lh .value td { color: #a30010; }
+          .glass table.lh .value td { color: #2458e8; }
           .cutting { background: #fdecee; }
           .cutting h2, .cutting .value { color: #a30010; }
           .glass { background: #edf2ff; }

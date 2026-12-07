@@ -48,6 +48,8 @@ export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing
   const large = titleDisplay === 'large';
 
   const edgeOpacity = scrollY.interpolate({ inputRange: [0, 10], outputRange: [0, 1], extrapolate: 'clamp' });
+  // The inline title stays clear of the bar's buttons: the default three (bell, PDFs, cart) take 140 points.
+  const titleInset = trailing === undefined ? 148 : 110;
   // On pushed screens the inline title takes over once the large title has scrolled under the bar.
   const inlineOpacity = large ? scrollY.interpolate({ inputRange: [30, 46], outputRange: [0, 1], extrapolate: 'clamp' }) : 1;
 
@@ -102,7 +104,7 @@ export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing
           </View>
           {back && (
             <Animated.Text
-              style={[styles.inlineTitle, { opacity: inlineOpacity }]}
+              style={[styles.inlineTitle, { left: titleInset, right: titleInset, opacity: inlineOpacity }]}
               numberOfLines={1}
               maxFontSizeMultiplier={1.3}
               accessibilityRole={large ? undefined : 'header'}
@@ -182,7 +184,7 @@ const styles = StyleSheet.create({
   backLabel: { ...type.body, flex: 1, color: colors.tint },
   pressed: { opacity: 0.5 },
   trailing: { minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
-  inlineTitle: { ...type.headline, position: 'absolute', left: 110, right: 110, textAlign: 'center', pointerEvents: 'none' },
+  inlineTitle: { ...type.headline, position: 'absolute', textAlign: 'center', pointerEvents: 'none' },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator },
   content: { paddingHorizontal: space.gutter, paddingBottom: 40 },
   titleBlock: { marginTop: 2, marginBottom: 18 },

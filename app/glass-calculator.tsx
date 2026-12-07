@@ -402,11 +402,30 @@ function SizeCard({ title, lines, background, valueColor }: { title: string; lin
         const value = formatSizeLH(line.width, line.height);
         const inches = formatInchSizeLH(line.width, line.height);
         const spoken = [title, line.name, value, inches.replace(/″/g, ' inches'), line.detail].filter(Boolean).join(', ');
+        const colour = valueColor ? { color: valueColor } : null;
         return (
           <View key={line.name ?? index} style={index > 0 ? styles.sizeLineGap : undefined} accessible accessibilityLabel={spoken}>
             {line.name ? <Text style={styles.sizeName}>{line.name}</Text> : null}
-            <Text style={[styles.sizeValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
-            <Text style={styles.sizeInches}>{inches}</Text>
+            {/* L over the length and H over the height, each with its inches underneath. */}
+            <View style={styles.sizeRow}>
+              <View>
+                <Text style={styles.sizeAxis}>L</Text>
+                <Text style={[styles.sizeValue, colour]}>{line.width}</Text>
+                <Text style={styles.sizeInches}>{formatInches(line.width)}</Text>
+              </View>
+              <View>
+                <Text style={styles.sizeAxis}> </Text>
+                <Text style={[styles.sizeValue, colour]}>×</Text>
+              </View>
+              <View>
+                <Text style={styles.sizeAxis}>H</Text>
+                <Text style={[styles.sizeValue, colour]}>
+                  {line.height}
+                  <Text style={styles.sizeUnit}> mm</Text>
+                </Text>
+                <Text style={styles.sizeInches}>{formatInches(line.height)}</Text>
+              </View>
+            </View>
             {line.detail ? <Text style={type.subheadline}>{line.detail}</Text> : null}
           </View>
         );
@@ -495,6 +514,9 @@ const styles = StyleSheet.create({
   sizeCard: { marginBottom: 12, paddingHorizontal: 16, paddingVertical: 14, borderRadius: radius.md },
   sizeTitle: { ...type.subheadline, fontWeight: '600' },
   sizeName: { ...type.headline, marginTop: 6 },
+  sizeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, marginTop: 4 },
+  sizeAxis: { ...type.footnote, fontWeight: '700', color: colors.secondaryLabel },
+  sizeUnit: { ...type.headline },
   sizeLineGap: { marginTop: 8, paddingTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
   sizeValue: { ...type.title2, marginTop: 2, ...tabularNums },
   sizeInches: { ...type.headline, marginBottom: 2, color: colors.secondaryLabel, ...tabularNums },
