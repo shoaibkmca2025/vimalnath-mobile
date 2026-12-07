@@ -87,18 +87,49 @@ async function pushToken(): Promise<string | null> {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
-async function register() {
+/** The token the shop has for this account, and one on its way, so the same token isn't sent twice. */
+let sentToken = '';
+let sendingToken = '';
+
+/** Gives the shop this phone's push token, unless it already has it for this account. */
+async function sendToken(token: string) {
   const { connection, connected } = getAdminSyncStatus();
   if (!connection.enabled || !connected) return;
-  // Channels first: on Android 13 and later the permission question only appears once a channel exists.
-  await applyChannels(await savedChoice());
-  void fetchNotificationPreferences()
-    .then((choice) => applyChannels(choice))
-    .catch(() => {});
-  // The system asks only the first time; after that this just reads the answer.
-  if (!(await Notifications.requestPermissionsAsync()).granted) return;
-  const token = await pushToken();
-  if (token) await request(connection, 'push-token', { token, deviceType: Platform.OS === 'ios' ? 'ios' : 'android' });
+  // Per account: a different login on this phone needs the token too.
+  const key = `${connection.customerId ?? ''}|${connection.deviceToken}|${token}`;
+  if (key === sentToken || key === sendingToken) return;
+  sendingToken = key;
+  try {
+    await request(connection, 'push-token', { token, deviceType: Platform.OS === 'ios' ? 'ios' : 'android' });
+    sentToken = key;
+  } finally {
+    if (sendingToken === key) sendingToken = '';
+  }
+}
+
+let registering: Promise<void> | undefined;
+
+/** Channels, the phone's permission (asked once), then the token to the shop. One at a time. */
+function register(): Promise<void> {
+  registering ??= (async () => {
+    const { connection, connected } = getAdminSyncStatus();
+    if (!connection.enabled || !connected) return;
+    // Channels first: on Android 13 and later the permission question only appears once a channel exists.
+    await applyChannels(await savedChoice());
+    void fetchNotificationPreferences()
+      .then((choice) => applyChannels(choice))
+      .catch(() => {});
+    // Asked only while the phone hasn't answered: asking when notifications are already allowed still opens Android's
+    // permission screen for a moment, which takes the focus (and the keyboard) from the app and flickers the status bar.
+    let permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync();
+    if (!permission.granted) return;
+    const token = await pushToken();
+    if (token) await sendToken(token);
+  })().finally(() => {
+    registering = undefined;
+  });
+  return registering;
 }
 
 /** What the phone allows: 'on', 'ask' (not asked yet, or can ask again) or 'off' (only the phone's Settings can change it). */
@@ -247,7 +278,12 @@ export function startPush() {
     linked = status.connected;
   });
   const tapped = Notifications.addNotificationResponseReceivedListener(open);
-  const refreshed = Notifications.addPushTokenListener(tryRegister);
+  // A new token goes straight to the shop. Not the whole registration: reading the token (in register) fires this
+  // listener too, and registering from here asked for the permission and read the token again, in a loop, about four
+  // times a second (Android's permission screen opening and closing over the app each time).
+  const refreshed = Notifications.addPushTokenListener((token) => {
+    if (typeof token.data === 'string' && token.data) void sendToken(token.data).catch(() => {});
+  });
   // A tap that started the app from closed.
   void Notifications.getLastNotificationResponseAsync().then(open);
   return () => {
