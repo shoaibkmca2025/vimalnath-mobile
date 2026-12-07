@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { customerKey } from '../src/data/orders.ts';
 import { planBars } from '../src/generated/app-lib/bar-optimizer.ts';
-import { computeGlassPlan } from '../src/generated/app-lib/glass-calculator.ts';
+import { computeGlassPlan, getSystemRange, planTitle } from '../src/generated/app-lib/glass-calculator.ts';
 
 /** The result for a size that must work; the app's own calculator, copied in by the seed. */
 function plan(system: string, width: number, height: number, panels = 1) {
@@ -169,4 +169,41 @@ test('customer links work for names in any language', () => {
   assert.equal(customerKey('Patel Glass & Hardware'), 'patel-glass-and-hardware');
   assert.ok(customerKey('शर्मा ग्लास'));
   assert.notEqual(customerKey('शर्मा ग्लास'), customerKey('वर्मा ग्लास'));
+});
+
+test('shower cubicle door: sizes, range and material list as Vimalnath gave them', () => {
+  const result = plan('Door', 900, 2100);
+  // Cutting length = length − 41.525, cutting height = height − 28; glass 21 mm smaller each way.
+  assert.deepEqual([result.cuttingWidth, result.cuttingHeight, result.glassWidth, result.glassHeight, result.glassQuantity], [858, 2072, 837, 2051, 1]);
+  assert.equal(result.warning, undefined);
+  const list = (outcome: typeof result) => Object.fromEntries(outcome.materials.map((item) => [item.label, item.value]));
+  assert.deepEqual(list(result), {
+    // 2072 + 858 mm in each 118″ bar.
+    Vertical: '2 nos (118″ · 3.00 m)',
+    // 2100 + 900 mm in a 138″ bar, the other 2100 mm in a 96″ bar.
+    ODR: '1 nos (96″ · 2.44 m) + 1 nos (138″ · 3.51 m)',
+    'Shutter Connector': '4 nos',
+    'ODR Connector': '2 nos',
+    'Aluminium Hinges': '4 nos',
+    Gasket: '2 nos (8mm)',
+    // 96″ + 138″ = 19.5 ft, rounded up.
+    'Bubble + Inner Gasket': '20 ft',
+    'Towel Bar with Handle': '1 set',
+  });
+
+  // The tallest door: 2972 mm heights need 118″ bars and the ODR's 3000 mm heights 138″ ones.
+  const tall = list(plan('Door', 1000, 3000));
+  assert.equal(tall.Vertical, '1 nos (96″ · 2.44 m) + 2 nos (118″ · 3.00 m)');
+  assert.equal(tall.ODR, '1 nos (96″ · 2.44 m) + 2 nos (138″ · 3.51 m)');
+  assert.equal(tall.Gasket, '3 nos (8mm)');
+  assert.equal(tall['Bubble + Inner Gasket'], '31 ft');
+  // The smallest fits 96″ bars.
+  assert.equal(list(plan('Door', 500, 1800)).Vertical, '2 nos (96″ · 2.44 m)');
+
+  for (const [width, height] of [[499, 2000], [1001, 2000], [800, 1799], [800, 3001]] as const) assert.ok('error' in computeGlassPlan('Door', width, height, 1));
+  assert.equal(planTitle('Door'), 'Shower Cubicle · Door');
+  // The other shower layouts' formulas are still to come, and a folding system with "Door" in its name is unaffected.
+  assert.equal(getSystemRange('Fix + Door'), null);
+  assert.equal(getSystemRange('T Type: Fix + Door + Door + Fix + Back Fix'), null);
+  assert.deepEqual(getSystemRange('2 Door Sliding Folding System'), { minWidth: 600, maxWidth: 1800, minHeight: 1000, maxHeight: 3000 });
 });
