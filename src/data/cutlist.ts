@@ -1,10 +1,10 @@
 import type { ImageSourcePropType } from 'react-native';
 
 export type CutlistSystem = {
-  id: 'telescopic' | 'synchronized' | 'folding';
+  id: 'telescopic' | 'synchronized' | 'folding' | 'shower';
   name: string;
   subtitle: string;
-  /** Systems without a photo render the drawn folding illustration. */
+  /** Systems without a photo show a drawing of the system until staff add one in the admin. */
   photo?: ImageSourcePropType;
 };
 
@@ -27,6 +27,8 @@ export const cutlistSystems: CutlistSystem[] = [
     subtitle: 'Compact folding panels',
     photo: require('../../assets/images/sliding-folding-photo.webp'),
   },
+  // Its layouts and cutting sizes are on the way; until then its card opens a page that says so.
+  { id: 'shower', name: '16 × 35 Shower Cubicle', subtitle: 'Glass shower enclosure' },
 ];
 
 export type TelescopicConfiguration = { name: string; image: ImageSourcePropType };

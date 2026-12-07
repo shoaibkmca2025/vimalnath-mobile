@@ -91,7 +91,7 @@ test('order saves: the inventory note is sent the same way, and a request added 
 });
 
 test('calculator saves: the cutlist and the bar sections are sent whole, and only when they changed', () => {
-  const cutlist = { systems: [], configurations: { telescopic: [], synchronized: [], folding: [] } };
+  const cutlist = { systems: [], configurations: { telescopic: [], synchronized: [], folding: [], shower: [] } };
   const edited = { ...cutlist, configurations: { ...cutlist.configurations, folding: [{ name: '2 Door', image: '/media/f.jpg' }] } };
   assert.deepEqual(serverRequests('cutlist', cutlist, edited), [{ path: '/cutlist', method: 'PUT', body: { cutlist: edited } }]);
   assert.deepEqual(serverRequests('cutlist', cutlist, cutlist), []);

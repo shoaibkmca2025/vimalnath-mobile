@@ -90,6 +90,26 @@ test('an admin change gives a new version; hidden products and categories, and b
   assert.deepEqual([after.content!.categories, after.content!.banners], [[], []]);
 });
 
+test('the cutlist has only the systems the app can open: apps from before the shower cubicle get the first three', { skip }, async () => {
+  const res = await send('/v1/app/register', 'POST', { name: 'Shower', phone: '9488888888', password: 'phone password' });
+  const { token } = (await res.json()) as { token: string };
+  const get = async (query: string) => (await (await send(`/v1/app/content${query}`, 'GET', undefined, { Authorization: `Bearer ${token}` })).json()) as Download;
+  const cutlist = (download: Download) => download.content!.cutlist as { systems: { id: string }[]; configurations: Record<string, unknown> };
+  const all = 'systems=telescopic,synchronized,folding,shower';
+
+  const older = await get('');
+  assert.deepEqual(cutlist(older).systems.map((system) => system.id), ['telescopic', 'synchronized', 'folding']);
+  assert.deepEqual(Object.keys(cutlist(older).configurations), ['telescopic', 'synchronized', 'folding']);
+
+  const newer = await get(`?${all}`);
+  assert.deepEqual(cutlist(newer).systems.map((system) => system.id), ['telescopic', 'synchronized', 'folding', 'shower']);
+  assert.deepEqual(Object.keys(cutlist(newer).configurations), ['telescopic', 'synchronized', 'folding', 'shower']);
+  // Each kind of app has its own version, so a phone that updates its app downloads the shower cubicle straight away.
+  assert.notEqual(newer.version, older.version);
+  assert.deepEqual(await get(`?have=${older.version}`), { version: older.version });
+  assert.deepEqual(await get(`?have=${newer.version}&${all}`), { version: newer.version });
+});
+
 test('only linked phones download, and the download is gzipped for phones that accept it', { skip }, async () => {
   assert.equal((await send('/v1/app/content')).status, 401);
   const res = await send('/v1/app/register', 'POST', { name: 'Gzip', phone: '9499999999', password: 'phone password' });

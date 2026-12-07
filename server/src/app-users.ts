@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { AddressInput, addressesOf, Gstin, makeDefault, removeAddress, saveAddress, State, STATES } from './addresses.ts';
 import { clientOf } from './app.ts';
-import { readCalculators } from './calculators.ts';
+import { cutlistFor, FIRST_SYSTEMS, readCalculators } from './calculators.ts';
 import { readCatalogue } from './catalogue.ts';
 import { readContent } from './content.ts';
 import { AppFeedback, saveFeedback } from './feedback.ts';
@@ -272,8 +272,11 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
   // The phone sends the version it has (11.2): if nothing changed it gets only the version back; otherwise everything, about 40 KB gzipped.
   // shortcut: builds and fingerprints the whole catalogue on every check, and sends all of it when anything changed. Store a version
   // that each save moves on, and send only changed rows, once checks pass a few a second or the catalogue passes a few MB.
+  // The app lists the cutlist systems it can open (systems=telescopic,synchronized,…); apps that don't say get the first three.
   app.get('/content', compress(), async (c) => {
-    const content = await appContent(sql);
+    const known = c.req.query('systems')?.split(',') ?? FIRST_SYSTEMS;
+    const all = await appContent(sql);
+    const content = { ...all, cutlist: cutlistFor(all.cutlist, known) };
     const version = sha256(JSON.stringify(content)).slice(0, 16);
     return c.json(c.req.query('have') === version ? { version } : { version, content });
   });

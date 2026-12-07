@@ -30,7 +30,7 @@ export type Section = { code: string; name: string; system: string; bar: number;
 export type Video = { title: string; detail: string; url: string };
 export type VideoSection = { title: string; videos: Video[] };
 
-export type CutlistSystemId = 'telescopic' | 'synchronized' | 'folding';
+export type CutlistSystemId = 'telescopic' | 'synchronized' | 'folding' | 'shower';
 export type CutlistSystem = { id: CutlistSystemId; name: string; subtitle: string; photo: string | null };
 export type Configuration = { name: string; image: string };
 

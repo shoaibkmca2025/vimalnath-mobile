@@ -97,6 +97,8 @@ const seed = {
       telescopic: cutlist.telescopicConfigurations,
       synchronized: cutlist.synchronizedConfigurations,
       folding: cutlist.foldingConfigurations,
+      // Layouts come with the shower cubicle's formula.
+      shower: [],
     },
   },
   // The hero copy lives in the app's HeroCard component; every slide currently shares it.

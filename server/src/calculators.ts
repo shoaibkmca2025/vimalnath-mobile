@@ -7,8 +7,19 @@ import { only, type Env } from './staff.ts';
 import { jsonBody } from './validate.ts';
 import { claimList, Seen } from './versions.ts';
 
-// The app's calculator code is written for exactly these three systems, so they can be edited but never added or removed.
-const SYSTEM_IDS = ['telescopic', 'synchronized', 'folding'] as const;
+// The app's calculator code is written for exactly these systems, so they can be edited but never added or removed.
+const SYSTEM_IDS = ['telescopic', 'synchronized', 'folding', 'shower'] as const;
+/** The systems apps from before the shower cubicle (Dec 2026) know. They open any other system as the folding one. */
+export const FIRST_SYSTEMS: readonly string[] = ['telescopic', 'synchronized', 'folding'];
+
+/** The cutlist with only the systems an app knows how to open, so an older app never shows a card it can't open. */
+export function cutlistFor<T extends { systems: readonly { id: string }[]; configurations: Record<string, unknown> }>(cutlist: T, known: readonly string[]) {
+  return {
+    ...cutlist,
+    systems: cutlist.systems.filter((system) => known.includes(system.id)),
+    configurations: Object.fromEntries(Object.entries(cutlist.configurations).filter(([id]) => known.includes(id))),
+  };
+}
 
 const Configurations = z
   .array(z.object({ name: Required(80, 'Enter the configuration’s name, e.g. 2+1 Sliding System.'), image: Image }))
@@ -18,9 +29,9 @@ const Configurations = z
 const Cutlist = z.object({
   systems: z
     .array(z.object({ id: z.enum(SYSTEM_IDS), name: Required(80, 'Enter the system’s name.'), subtitle: Text(200), photo: Image.nullable() }))
-    .length(SYSTEM_IDS.length, 'Send all three systems.')
+    .length(SYSTEM_IDS.length, 'Send all four systems. Reload the page and try again.')
     .refine(distinct('id'), 'A system is listed twice.'),
-  configurations: z.object({ telescopic: Configurations, synchronized: Configurations, folding: Configurations }),
+  configurations: z.object({ telescopic: Configurations, synchronized: Configurations, folding: Configurations, shower: Configurations }),
 });
 
 // Same rules as the admin's Bar Sections form.
@@ -56,7 +67,7 @@ export function calculatorRoutes(sql: Sql) {
 
   calculators.get('/calculators', async (c) => c.json(await readCalculators(sql)));
 
-  // The whole cutlist at once: three cards and a couple of dozen configurations, in the order the app shows them.
+  // The whole cutlist at once: four cards and a couple of dozen configurations, in the order the app shows them.
   calculators.put('/cutlist', editors, jsonBody(z.object({ cutlist: Cutlist, version: Seen })), async (c) => {
     const { cutlist, version } = c.req.valid('json');
     const { systems, configurations } = cutlist;

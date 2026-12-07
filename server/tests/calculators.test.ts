@@ -57,6 +57,7 @@ test('cutlist: card edits, renamed, reordered and new configurations are saved i
       telescopic: [{ name: '2+0', image: '/media/t2.jpg' }, { name: '1+0 Sliding', image: '/media/c.jpg' }],
       synchronized: [{ name: '2+0 Synchro', image: '/media/s2.jpg' }],
       folding: [],
+      shower: [{ name: 'Corner', image: '/media/sh.jpg' }],
     },
   };
   assert.equal((await send('/cutlist', 'PUT', { cutlist: changed }, await staff('catalogue'))).status, 204);
@@ -67,8 +68,8 @@ test('cutlist: refused input says why and saves nothing', { skip }, async () => 
   const cookie = await staff('owner');
   const before = (await read()).cutlist;
   const tries = [
-    [{ ...before, systems: before.systems.map((system, index) => (index ? system : { ...system, id: 'sliding' })) }, 'Invalid option: expected one of "telescopic"|"synchronized"|"folding"'],
-    [{ ...before, systems: before.systems.slice(1) }, 'Send all three systems.'],
+    [{ ...before, systems: before.systems.map((system, index) => (index ? system : { ...system, id: 'sliding' })) }, 'Invalid option: expected one of "telescopic"|"synchronized"|"folding"|"shower"'],
+    [{ ...before, systems: before.systems.slice(1) }, 'Send all four systems. Reload the page and try again.'],
     [{ ...before, configurations: { ...before.configurations, folding: [{ name: '2 Door', image: '/media/a.jpg' }, { name: '2 Door', image: '/media/b.jpg' }] } }, 'Each configuration in a system needs a different name.'],
     [{ ...before, configurations: { ...before.configurations, folding: [{ name: '2 Door', image: 'javascript:alert(1)' }] } }, 'Choose a JPG, PNG or WebP photo.'],
   ] as const;
