@@ -112,13 +112,14 @@ def marble(u, v, seed, detail=1.0):
     pair = np.floor(slab / 2)
     s = seed * 31.7 + pair * 13.1
     x, y = mirrored, v
-    warp = fbm(x / 800 + s, y / 800 - s, 5)
-    warp2 = fbm(x / 520 - 3.3 + s, y / 520 + 7.7, 4)
-    t = (x * 0.45 + y * 0.9) / 900 + 2.6 * warp + 0.9 * warp2
-    bold = (1 - np.abs(np.sin(t * np.pi))) ** 16
+    warp = fbm(x / 1100 + s, y / 1100 - s, 5)
+    warp2 = fbm(x / 380 - 3.3 + s, y / 380 + 7.7, 4)
+    t = (x * 0.35 + y * 0.94) / 950 + 1.35 * warp + 0.32 * warp2
+    sharp = 10 + 22 * fbm(x / 600 + s + 2, y / 600 - 8, 3)  # veins swell and thin along their length
+    bold = (1 - np.abs(np.sin(t * np.pi))) ** sharp
     fade = smoothstep(0.36, 0.62, fbm(x / 1500 + s + 9, y / 1500 - 4, 3))
-    t2 = (x * 0.8 - y * 0.5) / 300 + 2.2 * fbm(x / 420 + s + 5, y / 420 - 2, 4)
-    fine = (1 - np.abs(np.sin(t2 * np.pi))) ** 40 * smoothstep(0.4, 0.7, fbm(x / 900 - s, y / 900 + 6, 3))
+    t2 = (x * 0.62 + y * 0.78) / 330 + 1.1 * fbm(x / 520 + s + 5, y / 520 - 2, 4) + 0.25 * fbm(x / 120 + s, y / 120, 3)
+    fine = (1 - np.abs(np.sin(t2 * np.pi))) ** 46 * smoothstep(0.4, 0.7, fbm(x / 900 - s, y / 900 + 6, 3))
     cloud = fbm(x / 1300 + s - 4, y / 1300 + 2, 4)
     ground = np.stack([0.975 - 0.03 * cloud, 0.955 - 0.035 * cloud, 0.915 - 0.045 * cloud], -1)
     tone = fbm(x / 2000 + s + 1, y / 2000, 2)[..., None]
@@ -453,7 +454,7 @@ def occlusion(P, scene):
     """Soft darkening into corners: walls, floor and ceiling, and round the wall at the end of the enclosure."""
     width, depth = scene["width"], scene["depth"]
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
-    planes = [(y, None, 0.28, 220), (H_ROOM - y, None, 0.2, 260), (z, None, 0.24, 260), (x, x >= 0, 0.24, 260)]
+    planes = [(y, None, 0.34, 240), (H_ROOM - y, None, 0.2, 260), (z, None, 0.3, 300), (x, x >= 0, 0.3, 300)]
     if scene["between_walls"]:
         wall_end = depth + HALF
         planes += [
@@ -476,7 +477,7 @@ def contact_shadow(P, scene):
     """Soft shadows on the floor along the frames and under the handles."""
     shade = np.ones(len(P), np.float32)
     point = P[:, [0, 2]]
-    segments = [(a, b, s, 60, 0.34) for a, b, s in scene["shadows"]] + [(a, b, 1.0, 140, 0.1) for a, b in scene["handles"]]
+    segments = [(a, b, s, 55, 0.42) for a, b, s in scene["shadows"]] + [(a, b, 1.0, 140, 0.1) for a, b in scene["handles"]]
     for start, end, strength, reach, amount in segments:
         a, b = np.array(start, np.float32), np.array(end, np.float32)
         ab = b - a
@@ -618,7 +619,7 @@ def render(name):
         band = ((along * 0.8 - hit_point[:, 1] * 0.45) % 1700) - 520
         sheen = (0.075 * np.exp(-(band ** 2) / (2 * 170 ** 2)) + 0.04 * np.exp(-((band - 360) ** 2) / (2 * 55 ** 2)))[:, None]
         # Seen at a slant the light crosses more glass, so the green-grey tint deepens: a panel seen edge-on reads.
-        tint = np.array([0.91, 0.945, 0.935], np.float32) ** (1 / np.maximum(cos, 0.2))[:, None] ** 0.9
+        tint = np.array([0.94, 0.956, 0.95], np.float32) ** (1 / np.maximum(cos, 0.2))[:, None] ** 0.9
         image[g] = image[g] * tint * (1 - fresnel) + env(R) * fresnel + sheen * np.array([1.0, 0.99, 0.96], np.float32)
 
     image = image.reshape(N, N, 3)
@@ -628,6 +629,7 @@ def render(name):
     image = np.clip(image * 1.0, 0, None)
     image = image * (1 + image / 6.0) / (1 + image)
     image = np.clip(image * 1.68, 0, 1) ** (1 / 1.04)
+    image = image * 0.68 + (3 * image ** 2 - 2 * image ** 3) * 0.32
     out = Image.fromarray((image * 255 + 0.5).astype(np.uint8))
     return out.resize((RES, RES), Image.LANCZOS)
 
