@@ -168,3 +168,18 @@ test('migration 040: the 3D shower pictures become the hinged-door ones, once, a
     'Fix + Door + Door + Fix + Back Fix': '/media/images/shower/hinged/l-fix-door-door-fix.jpg',
   });
 });
+
+test('migration 041: the drawn shower tiles replace the hinged-door pictures and the last layout becomes the T Type, once', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/041_shower_drawn_tiles.sql', import.meta.url), 'utf8');
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  const layouts = (await read()).cutlist.configurations.shower.map((layout) => [layout.name, layout.image]);
+  assert.deepEqual(layouts, [
+    ['Door', '/media/images/shower/tiles/door.jpg'],
+    ['Double Door', '/media/images/shower/tiles/double-door.jpg'],
+    ['Fix + Door', '/media/images/shower/tiles/fix-door.jpg'],
+    ['Fix + Door + Fix', '/v1/media/0123456789abcdef01234567.webp'],
+    ['L Type: Fix + Door + Back Fix', '/media/images/shower/tiles/l-type.jpg'],
+    ['T Type: Fix + Door + Door + Fix + Back Fix', '/media/images/shower/tiles/t-type.jpg'],
+  ]);
+});

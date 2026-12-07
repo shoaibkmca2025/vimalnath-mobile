@@ -79,14 +79,15 @@ export const foldingConfigurations: FoldingConfiguration[] = [
 
 export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 
-// The layouts the shop asked for (8 Dec 2026), rendered in 3D by scripts/render_shower_tiles.py in the style of the shop's
-// sample photo (gold frames, clear glass, onyx marble). A back fix is the side panel of an L layout, from the front glass
-// back to the wall.
+// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py in the same style as the sliding
+// and folding tiles: the front to scale (F on each fix, hinged doors with a handle and towel bar) and the plan below. A
+// back fix runs from the front glass back to the wall: from the end of the door for an L type, from between the two
+// doors for a T type (an upside-down T, making two compartments).
 export const showerConfigurations: ShowerConfiguration[] = [
-  { name: 'Door', image: require('../../assets/images/shower/hinged/door.jpg') },
-  { name: 'Double Door', image: require('../../assets/images/shower/hinged/double-door.jpg') },
-  { name: 'Fix + Door', image: require('../../assets/images/shower/hinged/fix-door.jpg') },
-  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/hinged/fix-door-fix.jpg') },
-  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/hinged/l-fix-door.jpg') },
-  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/hinged/l-fix-door-door-fix.jpg') },
+  { name: 'Door', image: require('../../assets/images/shower/tiles/door.jpg') },
+  { name: 'Double Door', image: require('../../assets/images/shower/tiles/double-door.jpg') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/tiles/fix-door.jpg') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/tiles/fix-door-fix.jpg') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/tiles/l-type.jpg') },
+  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/tiles/t-type.jpg') },
 ];
