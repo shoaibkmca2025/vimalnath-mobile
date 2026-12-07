@@ -37,12 +37,23 @@ export function parsePanelCount(name: string): number {
   return total > 0 ? total : 1;
 }
 
+/** The Shower Cubicle's layouts: Door, Double Door, Fix + Door, Fix + Door + Fix, L Type: …, T Type: … */
+const SHOWER_LAYOUT = /^(door|double door|fix \+ door|fix \+ door \+ fix|[lt] type: .+)$/i;
+
+/** The name for a title or a PDF: a shower layout such as "Door" says it is the shower cubicle's. */
+export function planTitle(name: string): string {
+  return systemKey(name).startsWith('shower:') ? `Shower Cubicle · ${name}` : name;
+}
+
 /**
  * "1+0 Sliding System" → "1+0", "2+0 Synchro Sliding System" → "synchro:2+0", "2 Door Sliding Folding
- * System" → "folding:2". Used to look up the confirmed per-system formulas below; synchro and folding
- * systems get their own keys so a telescopic formula never applies to another system with the same count.
+ * System" → "folding:2", "Door" → "shower:door". Used to look up the confirmed per-system formulas below;
+ * synchro, folding and shower systems get their own keys so a telescopic formula never applies to another
+ * system with the same count.
  */
 function systemKey(name: string): string {
+  // The 16 × 35 Shower Cubicle's layouts carry no system in their names, so they are known by name.
+  if (SHOWER_LAYOUT.test(name.trim())) return `shower:${name.trim().toLowerCase()}`;
   const doors = /folding/i.test(name) ? name.match(/(\d+)\s*Door/i) : null;
   if (doors) return `folding:${doors[1]}`;
   const match = name.match(/\d+\s*\+\s*\d+/);
@@ -76,6 +87,8 @@ type SystemFormula = {
   notice?: (cuttingWidth: number) => string;
   /** The glass from the cutting size; without it the glass is 21 mm smaller each way. */
   glassSize?: (cuttingWidth: number, cuttingHeight: number) => { width: number; height: number };
+  /** The widest panel before a warning; without it, the telescopic kits' printed limit. `null`: no limit. */
+  maxPanelWidth?: number | null;
 };
 
 /** Extra track beyond the opening and one parked shutter, for systems whose shutters all slide into the wall. */
@@ -473,6 +486,92 @@ const moreDoors = (doors: number): FoldingSpec => ({
   outerGasket: true,
 });
 
+const INCH = 25.4;
+
+/** Vimalnath's shower cubicle profile bars, vertical and ODR alike: 96″, 118″ and 138″, with their length in metres. */
+const SHOWER_STOCK: Stock = [96, 118, 138].map((inches) => ({ mm: inches * INCH, name: `${inches}″ · ${((inches * INCH) / 1000).toFixed(2)} m` }));
+
+/**
+ * A row worked out by the bar optimizer for cuts of different lengths from the same profile, e.g. the two heights
+ * and two lengths of a door frame: "1 nos (96″ · 2.44 m) + 1 nos (138″ · 3.51 m)", with the cuts underneath.
+ * Also returns the bars' lengths.
+ */
+function packedRow(label: string, cuts: { pieces: number; length: number }[], stock: Stock, what: string): { item: MaterialItem; bars: number[] } {
+  const bars = calculateBars(
+    cuts.map((cut) => ({ length: cut.length, qty: cut.pieces })),
+    stock.map((entry) => ({ length: entry.mm })),
+    0,
+  ).map((bar) => bar.length);
+  const value = stock
+    .map((entry) => ({ entry, count: bars.filter((bar) => bar === entry.mm).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ entry, count }) => `${count} nos (${entry.name})`)
+    .join(' + ');
+  const cutList = cuts.map((cut) => `${cut.pieces} pcs × ${cut.length} mm (${formatInches(cut.length)})`).join(' + ');
+  return { item: { label, value, note: `Cut ${cutList} · ${what}` }, bars };
+}
+
+/**
+ * 16 × 35 Shower Cubicle, Door, as specified by Vimalnath (8 Dec 2026): length 500–1000 mm, height 1800–3000 mm;
+ * cutting length = length − 41.525, cutting height = height − 28; glass 21 mm smaller each way; one glass.
+ * The door's frame (vertical profile, the same for its two heights and two lengths) and the ODR around it (two
+ * heights and one length of the opening) come from the bar optimizer, from 96″, 118″ and 138″ bars. The list is the
+ * same for cutting heights up to 96″ and up to 118″; the gasket matches the vertical bars, and the bubble and inner
+ * gasket run as long as the ODR bars, in feet.
+ */
+const SHOWER_DOOR: SystemFormula = {
+  range: { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 3000 },
+  cuttingSize: {
+    width: (openingWidth) => openingWidth - 41.525,
+    height: (_openingWidth, openingHeight) => openingHeight - 28,
+  },
+  glassQuantity: 1,
+  // A shower door isn't a telescopic panel: the telescopic kits' printed width doesn't apply.
+  maxPanelWidth: null,
+  materialBrackets: [96 * INCH, 118 * INCH].map((maxHeight, index, all) => ({
+    // Every cutting size the opening range produces.
+    minWidth: Math.floor(500 - 41.525),
+    maxWidth: Math.ceil(1000 - 41.525),
+    minHeight: index === 0 ? 1800 - 28 : Math.floor(all[index - 1]!) + 1,
+    maxHeight,
+    materials: (cuttingWidth: number, cuttingHeight: number, openingWidth: number, openingHeight: number) => {
+      const vertical = packedRow(
+        'Vertical',
+        [
+          { pieces: 2, length: cuttingHeight },
+          { pieces: 2, length: cuttingWidth },
+        ],
+        SHOWER_STOCK,
+        'two heights and two lengths of the door',
+      );
+      const odr = packedRow(
+        'ODR',
+        [
+          { pieces: 2, length: openingHeight },
+          { pieces: 1, length: openingWidth },
+        ],
+        SHOWER_STOCK,
+        'two heights and one length of the opening',
+      );
+      const odrLength = odr.bars.reduce((sum, bar) => sum + bar, 0);
+      return [
+        vertical.item,
+        odr.item,
+        { label: 'Shutter Connector', value: '4 nos' },
+        { label: 'ODR Connector', value: '2 nos' },
+        { label: 'Aluminium Hinges', value: '4 nos' },
+        { label: 'Gasket', value: `${vertical.bars.length} nos (8mm)`, note: 'One for each vertical bar' },
+        {
+          label: 'Bubble + Inner Gasket',
+          value: formatFeetRoundedUp(odrLength),
+          note: `As long as the ODR bars, ${formatInches(odrLength)} in all`,
+        },
+        { label: 'Towel Bar with Handle', value: '1 set' },
+      ];
+    },
+  })),
+};
+
 // Formulas keyed by system ("1+0", "2+0", …), with the widest opening each allows. Any system not
 // listed here falls back to the CUTTING_ALLOWANCE_MM placeholder below until its formula is confirmed.
 const SYSTEM_FORMULAS: Record<string, SystemFormula> = {
@@ -544,6 +643,7 @@ const SYSTEM_FORMULAS: Record<string, SystemFormula> = {
     outerGasket: true,
   }),
   ...Object.fromEntries([5, 6, 7, 8, 9, 10].map((doors) => [`folding:${doors}`, slidingFolding(moreDoors(doors))])),
+  'shower:door': SHOWER_DOOR,
 };
 
 export function getSystemRange(systemName: string): SizeRange | null {
@@ -603,6 +703,7 @@ export function computeGlassPlan(
     formula.materialBrackets.find((candidate) => cuttingHeight <= candidate.maxHeight) ??
     formula.materialBrackets[formula.materialBrackets.length - 1];
 
+  const maxPanelWidth = formula.maxPanelWidth === undefined ? MAX_PANEL_WIDTH_MM : formula.maxPanelWidth;
   return {
     result: {
       openingWidth: width,
@@ -615,8 +716,8 @@ export function computeGlassPlan(
       materials: bracket.materials(cuttingWidth, cuttingHeight, width, height),
       notice: formula.notice?.(cuttingWidth),
       warning:
-        cuttingWidth > MAX_PANEL_WIDTH_MM
-          ? `Panel length (L) ${cuttingWidth} mm is over the ${MAX_PANEL_WIDTH_MM} mm printed for this system. Check with Vimalnath before ordering.`
+        maxPanelWidth !== null && cuttingWidth > maxPanelWidth
+          ? `Panel length (L) ${cuttingWidth} mm is over the ${maxPanelWidth} mm printed for this system. Check with Vimalnath before ordering.`
           : undefined,
     },
   };

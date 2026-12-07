@@ -12,7 +12,7 @@ import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { formatInches, formatInchSize, formatInchSizeLH, formatMm, formatSizeLH, inchesToMm, mmToInchParts } from '@/lib/format';
 import { ExportSiteNameSheet } from '@/components/ExportSiteNameSheet';
-import { computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/lib/glass-calculator';
+import { computeGlassPlan, getSystemRange, parsePanelCount, planTitle, type GlassPlanResult } from '@/lib/glass-calculator';
 import { buildGlassPlanHtml } from '@/lib/glass-plan-pdf';
 import { SIZE_UNIT_KEY, UNIT_OPTIONS, type LengthUnit } from '@/lib/length-units';
 import { useAppContent } from '@/lib/content-sync';
@@ -54,6 +54,8 @@ export default function GlassCalculatorScreen() {
   const { name, backLabel, fallbackRoute } = useLocalSearchParams<{ name?: string; backLabel?: string; fallbackRoute?: string }>();
   const systemName = name ?? 'Sliding System';
   const panelCount = parsePanelCount(systemName);
+  // e.g. "Shower Cubicle · Door": a shower layout's own name doesn't say which system it is.
+  const title = planTitle(systemName);
   // Vimalnath calls the opening's width its length, in every system.
   const widthLabel = 'Length';
 
@@ -143,10 +145,10 @@ export default function GlassCalculatorScreen() {
     setLastName(customer);
     setBusy(mode);
     try {
-      const html = buildGlassPlanHtml({ systemName, customer, result, materialColour: hasColour ? colour : undefined });
+      const html = buildGlassPlanHtml({ systemName: title, customer, result, materialColour: hasColour ? colour : undefined });
       const fileName = pdfNamed(customer);
       // Kept for Saved PDFs (top bar), whichever way it's sent.
-      void rememberPdf({ source: 'cutlist', title: `${customer} · ${systemName}`, detail: `Opening ${formatSizeLH(result.openingWidth, result.openingHeight)}`, fileName, html });
+      void rememberPdf({ source: 'cutlist', title: `${customer} · ${title}`, detail: `Opening ${formatSizeLH(result.openingWidth, result.openingHeight)}`, fileName, html });
       if (mode === 'share') {
         await sharePdf(html, fileName, 'Share glass cutting plan');
       } else {
@@ -165,7 +167,7 @@ export default function GlassCalculatorScreen() {
 
   return (
     <Screen
-      title={systemName}
+      title={title}
       subtitle="Glass cutting and material calculator"
       back={{ fallback: (fallbackRoute ?? '/cutlist') as Href, label: backLabel ?? 'Cutlist' }}
       grouped
@@ -234,6 +236,7 @@ export default function GlassCalculatorScreen() {
             inches={formatInchSizeLH(result.cuttingWidth, result.cuttingHeight)}
             detail="Per panel"
             background={colors.redFill}
+            valueColor={colors.red}
           />
           <SizeCard
             title="Glass size"
@@ -346,12 +349,15 @@ function MaterialRow({ item, image }: { item: GlassPlanResult['materials'][numbe
   );
 }
 
-/** Headline result on a tinted background; the title, not the color, says what the size is. */
-function SizeCard({ title, value, inches, detail, background }: { title: string; value: string; inches: string; detail: string; background: string }) {
+/**
+ * Headline result on a tinted background; the title, not the color, says what the size is. `valueColor` colours the
+ * size itself, e.g. red for the cutting size, as in the PDF.
+ */
+function SizeCard({ title, value, inches, detail, background, valueColor }: { title: string; value: string; inches: string; detail: string; background: string; valueColor?: string }) {
   return (
     <View style={[styles.sizeCard, { backgroundColor: background }]} accessible accessibilityLabel={`${title}, ${value}, ${inches.replace(/″/g, ' inches')}, ${detail}`}>
       <Text style={styles.sizeTitle}>{title}</Text>
-      <Text style={styles.sizeValue}>{value}</Text>
+      <Text style={[styles.sizeValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
       <Text style={styles.sizeInches}>{inches}</Text>
       <Text style={type.subheadline}>{detail}</Text>
     </View>
