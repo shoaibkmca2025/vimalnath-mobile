@@ -27,7 +27,7 @@ export const cutlistSystems: CutlistSystem[] = [
     subtitle: 'Compact folding panels',
     photo: require('../../assets/images/sliding-folding-photo.webp'),
   },
-  // Its layouts and cutting sizes are on the way; until then its card opens a page that says so.
+  // Its layouts are drawn below; their cutting sizes come with the shop's formula.
   { id: 'shower', name: '16 × 35 Shower Cubicle', subtitle: 'Glass shower enclosure' },
 ];
 
@@ -69,4 +69,15 @@ export const foldingConfigurations: FoldingConfiguration[] = [
   { name: '8 Door Sliding Folding System', image: require('../../assets/images/folding/config-08.jpg') },
   { name: '9 Door Sliding Folding System', image: require('../../assets/images/folding/config-09.jpg') },
   { name: '10 Door Sliding Folding System', image: require('../../assets/images/folding/config-10.jpg') },
+];
+
+export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
+
+// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py until photos are supplied. A back
+// fix is the side panel of an L layout, from the front glass back to the wall.
+export const showerConfigurations: ShowerConfiguration[] = [
+  { name: 'Fix + Door', image: require('../../assets/images/shower/config-01.jpg') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/config-02.jpg') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/config-03.jpg') },
+  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/config-04.jpg') },
 ];

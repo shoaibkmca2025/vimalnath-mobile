@@ -50,6 +50,8 @@ export async function importSeed(sql: Sql, seed: Seed) {
     // Migration 036 has already added the shower cubicle's card; the seed's own copy of a card wins.
     const systems = seed.cutlist.systems.map((system, sort_order) => ({ ...system, sort_order }));
     await tx`insert into cutlist_systems ${tx(systems)} on conflict (id) do update set name = excluded.name, subtitle = excluded.subtitle, photo = excluded.photo, sort_order = excluded.sort_order`;
+    // Migration 037 has already added the shower layouts; the seed's own list replaces them.
+    await tx`delete from cutlist_configurations`;
     await insert(
       'cutlist_configurations',
       Object.entries(seed.cutlist.configurations).flatMap(([system_id, configurations]) => configurations.map((configuration, sort_order) => ({ system_id, ...configuration, sort_order }))),

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import type postgres from 'postgres';
@@ -103,4 +104,18 @@ test('access: everyone signed in reads; only Owners and Catalogue editors change
   assert.equal((await send('/calculators', 'GET', undefined, sales)).status, 200);
   assert.equal((await send('/bar-sections', 'PUT', { sections: seed.sections }, sales)).status, 403);
   assert.equal((await send('/cutlist', 'PUT', { cutlist: seed.cutlist }, sales)).status, 403);
+});
+
+test('migration 037: the shower layouts are added once, and a list already there is left alone', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/037_shower_layouts.sql', import.meta.url), 'utf8');
+  const names = async () => (await read()).cutlist.configurations.shower.map((layout) => layout.name);
+  await sql`delete from cutlist_configurations where system_id = 'shower'`;
+  await sql`insert into cutlist_configurations (system_id, name, image, sort_order) values ('shower', 'Corner', '/media/sh.jpg', 0)`;
+  await sql.unsafe(migration);
+  assert.deepEqual(await names(), ['Corner']);
+
+  await sql`delete from cutlist_configurations where system_id = 'shower'`;
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  assert.deepEqual(await names(), ['Fix + Door', 'Fix + Door + Fix', 'L Type: Fix + Door + Back Fix', 'Fix + Door + Door + Fix + Back Fix']);
 });

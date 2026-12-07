@@ -1,4 +1,4 @@
-"""Draw the Shower Cubicle tiles for the Cutlist (four layouts the shop asked for, 8 Dec 2026).
+"""Draw the Shower Cubicle tiles for the Cutlist (the layouts the shop asked for, 8 Dec 2026).
 
 Each tile shows the glass from the front, fixed panels behind and sliding doors in front of them, with FIX and DOOR
 marked on the glass, and the floor plan below: the walls in grey, fixed glass in navy, doors in blue on their own
@@ -28,13 +28,16 @@ BACK_Y = 690  # back wall in the plan
 FONT = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 30 * S)
 
 # Panels left to right along the front. "side" adds the back fix, receding from the right-hand end to the wall.
+# Keyed by file name under assets/images/shower/.
 LAYOUTS = {
-    1: {"front": ["fix", "door"], "side": False, "span": (150, 750)},
-    2: {"front": ["fix", "door", "fix"], "side": False, "span": (120, 780)},
-    3: {"front": ["fix", "door"], "side": True, "span": (110, 640)},
-    4: {"front": ["fix", "door", "door", "fix"], "side": True, "span": (90, 650)},
+    "door": {"front": ["door"], "side": False, "span": (230, 670)},
+    "double-door": {"front": ["door", "door"], "side": False, "span": (130, 770)},
+    "config-01": {"front": ["fix", "door"], "side": False, "span": (150, 750)},
+    "config-02": {"front": ["fix", "door", "fix"], "side": False, "span": (120, 780)},
+    "config-03": {"front": ["fix", "door"], "side": True, "span": (110, 640)},
+    "config-04": {"front": ["fix", "door", "door", "fix"], "side": True, "span": (50, 700)},
 }
-SIDE_DX, SIDE_DY = 150, 46  # the back fix in perspective
+SIDE_DX, SIDE_DY = 140, 44  # the back fix in perspective
 
 
 def px(*values):
@@ -71,17 +74,18 @@ def front_slots(layout):
     slots = []
     for i, kind in enumerate(panels):
         x0, x1 = left + width * i, left + width * (i + 1)
+        # A door runs over the fixed panels beside it; two doors meet edge to edge.
         if kind == "door":
-            if i > 0:
+            if i > 0 and panels[i - 1] == "fix":
                 x0 -= OVERLAP
-            if i < len(panels) - 1:
+            if i < len(panels) - 1 and panels[i + 1] == "fix":
                 x1 += OVERLAP
         slots.append((kind, x0, x1))
     return slots
 
 
-def draw_tile(number):
-    layout = LAYOUTS[number]
+def draw_tile(name):
+    layout = LAYOUTS[name]
     img = background()
     draw = ImageDraw.Draw(img)
     left, right = layout["span"]
@@ -107,11 +111,18 @@ def draw_tile(number):
         pane(draw, (x0, glass_top + 4, x1, BOTTOM_Y - DOOR_DROP), GLASS_FRONT, 7)
         for rx in (x0 + 30, x1 - 30):
             draw.ellipse(px(rx - 9, glass_top - 4, rx + 9, glass_top + 14), fill=NAVY)
-        # The handle on the edge the door opens from: the one away from the fixed panel it slides over.
-        opens_right = index == 0 or (index < len(slots) - 1 and slots[index - 1][0] == "fix" and slots[index + 1][0] != "fix") or slots[index - 1][0] == "fix" and index == len(slots) - 1
-        if len(slots) == 4:
-            opens_right = index == 1  # two doors meet in the middle
-        hx = x1 - 34 if opens_right else x0 + 34
+        # Two doors meet at their handles; otherwise the handle is on the edge away from the fixed panel the door
+        # slides over, in the middle of a door between two fixed panels.
+        left = slots[index - 1][0] if index > 0 else "wall"
+        right = slots[index + 1][0] if index < len(slots) - 1 else "wall"
+        if right == "door" or (left == "fix" and right != "fix"):
+            hx = x1 - 34
+        elif left == "door" or right == "fix" and left != "fix":
+            hx = x0 + 34
+        elif left == "fix":
+            hx = (x0 + x1) / 2
+        else:
+            hx = x0 + 34
         hy = (glass_top + BOTTOM_Y) / 2
         draw.rounded_rectangle(px(hx - 6, hy - 46, hx + 6, hy + 46), radius=6 * S, fill=NAVY)
         label(draw, "DOOR", (x0 + x1) / 2, BOTTOM_Y - 92)
@@ -144,7 +155,7 @@ def draw_tile(number):
 
 
 if __name__ == "__main__":
-    for number in LAYOUTS:
-        path = f"assets/images/shower/config-{number:02d}.jpg"
-        draw_tile(number).save(path, quality=92, subsampling=0)
+    for name in LAYOUTS:
+        path = f"assets/images/shower/{name}.jpg"
+        draw_tile(name).save(path, quality=92, subsampling=0)
         print(path)

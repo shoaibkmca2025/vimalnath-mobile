@@ -5,7 +5,7 @@ import { AppState, type ImageSourcePropType } from 'react-native';
 
 import type { Configuration } from '@/components/ConfigurationGridScreen';
 import { catalogues, type Catalogue, type CatalogueTone } from '@/data/catalogues';
-import { cutlistSystems, foldingConfigurations, synchronizedConfigurations, telescopicConfigurations, type CutlistSystem } from '@/data/cutlist';
+import { cutlistSystems, foldingConfigurations, showerConfigurations, synchronizedConfigurations, telescopicConfigurations, type CutlistSystem } from '@/data/cutlist';
 import { bundledMedia } from '@/data/media.generated';
 import { sections, type Section } from '@/data/sections';
 import { catalogPages, setShopProducts, shopCategories, shopProducts, type ProductOption, type ShopCategory, type ShopCategoryId, type ShopProduct } from '@/data/shop';
@@ -96,7 +96,7 @@ const BUILT_IN: AppContent = {
   catalogPages,
   catalogues,
   cutlistSystems,
-  configurations: { telescopic: telescopicConfigurations, synchronized: synchronizedConfigurations, folding: foldingConfigurations, shower: [] },
+  configurations: { telescopic: telescopicConfigurations, synchronized: synchronizedConfigurations, folding: foldingConfigurations, shower: showerConfigurations },
   sections,
   videoSections: installationVideoSections,
   banners: [1, 2, 3, 4].map((n) => ({
@@ -165,7 +165,8 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
       telescopic: configurations(content.cutlist.configurations.telescopic),
       synchronized: configurations(content.cutlist.configurations.synchronized),
       folding: configurations(content.cutlist.configurations.folding),
-      shower: configurations(content.cutlist.configurations.shower),
+      // Staff can't empty a system in the admin, so none means a shop server from before the shower layouts: the app's own stand in.
+      shower: content.cutlist.configurations.shower?.length ? configurations(content.cutlist.configurations.shower) : showerConfigurations,
     },
     // The bar optimizer needs a section to start from, so an emptied list keeps the app's own.
     sections: content.sections.length ? content.sections : BUILT_IN.sections,
