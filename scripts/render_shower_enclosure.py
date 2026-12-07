@@ -31,7 +31,7 @@ OUT = os.path.join(ROOT, "assets", "images", "shower")
 RES = 900
 SS = 2
 N = RES * SS
-H_ROOM = 2700  # floor to ceiling, mm
+H_ROOM = 3000  # floor to ceiling, mm
 GLASS_TOP = 2000  # top of the frame
 POST = 20  # visible width of a fixed profile: wall post, mullion, header
 PROFILE = 30  # its depth
@@ -61,13 +61,13 @@ LAYOUTS = {
     },
 }
 
-AZIMUTH = math.radians(32)  # the camera stands this far round to the right of straight on
-ELEVATION = math.radians(12)  # and this far above the enclosure's middle, looking level
+AZIMUTH = math.radians(38)  # the camera stands this far round to the right of straight on
+ELEVATION = math.radians(20)  # and this far above the enclosure's middle, looking level
 TAN_HALF = 0.37  # half the picture's width seen through the lens (about a 50 mm lens on a full frame)
 MARGIN = 0.86  # the enclosure fills this much of the picture
 
 LAMP = np.array([1.0, 0.89, 0.74], np.float32)  # warm white downlights
-AMBIENT = np.array([0.93, 0.93, 0.95], np.float32)
+AMBIENT = np.array([0.99, 0.965, 0.93], np.float32)
 
 rng = np.random.default_rng(11)
 GRID = rng.random((256, 256)).astype(np.float32)
@@ -115,15 +115,15 @@ def marble(u, v, seed, detail=1.0):
     warp = fbm(x / 800 + s, y / 800 - s, 5)
     warp2 = fbm(x / 520 - 3.3 + s, y / 520 + 7.7, 4)
     t = (x * 0.45 + y * 0.9) / 900 + 2.6 * warp + 0.9 * warp2
-    bold = (1 - np.abs(np.sin(t * np.pi))) ** 22
+    bold = (1 - np.abs(np.sin(t * np.pi))) ** 16
     fade = smoothstep(0.36, 0.62, fbm(x / 1500 + s + 9, y / 1500 - 4, 3))
     t2 = (x * 0.8 - y * 0.5) / 300 + 2.2 * fbm(x / 420 + s + 5, y / 420 - 2, 4)
     fine = (1 - np.abs(np.sin(t2 * np.pi))) ** 40 * smoothstep(0.4, 0.7, fbm(x / 900 - s, y / 900 + 6, 3))
     cloud = fbm(x / 1300 + s - 4, y / 1300 + 2, 4)
-    ground = np.stack([0.955 - 0.03 * cloud, 0.945 - 0.035 * cloud, 0.925 - 0.045 * cloud], -1)
+    ground = np.stack([0.975 - 0.03 * cloud, 0.955 - 0.035 * cloud, 0.915 - 0.045 * cloud], -1)
     tone = fbm(x / 2000 + s + 1, y / 2000, 2)[..., None]
-    vein_colour = np.array([0.55, 0.53, 0.52], np.float32) * (1 - tone) + np.array([0.70, 0.62, 0.52], np.float32) * tone
-    bold_amount = (0.8 * bold * fade * detail)[..., None]
+    vein_colour = np.array([0.56, 0.53, 0.50], np.float32) * (1 - tone) + np.array([0.74, 0.63, 0.48], np.float32) * tone
+    bold_amount = (0.85 * bold * (0.25 + 0.75 * fade) * detail)[..., None]
     fine_amount = (0.35 * fine * detail)[..., None]
     colour = ground * (1 - bold_amount) + vein_colour * bold_amount
     colour = colour * (1 - fine_amount) + np.array([0.72, 0.70, 0.68], np.float32) * fine_amount
@@ -140,7 +140,7 @@ def floor_tiles(x, z, detail=1.0):
     shade = fbm(x / 700 + 40, z / 700 - 20, 4)
     speck = vnoise(x / 9, z / 9)
     tile_tone = vnoise(np.floor(x / TILE) * 3.1 + 0.5, np.floor(z / TILE) * 2.7 + 0.5)
-    base = 0.865 + 0.025 * shade + 0.012 * tile_tone + 0.012 * (speck - 0.5) * detail
+    base = 0.83 + 0.025 * shade + 0.012 * tile_tone + 0.012 * (speck - 0.5) * detail
     colour = np.stack([base * 1.0, base * 0.985, base * 0.955], -1)
     gx = np.abs(((x + TILE / 2) % TILE) - TILE / 2)
     gz = np.abs(((z + TILE / 2) % TILE) - TILE / 2)
@@ -152,13 +152,21 @@ def normalize(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
+KEY_DIR = np.array([0.35, 0.42, 0.84], np.float32) / np.linalg.norm([0.35, 0.42, 0.84])
+
+
 def env(R):
-    """The soft room seen in a reflection: bright warm ceiling above, marble walls, the floor below."""
+    """The soft room seen in a reflection: bright warm ceiling above, marble walls, the floor below, a broad soft light
+    over the camera's shoulder and the darker far side of the room, so each face of a profile catches it differently."""
     up = np.clip(R[:, 1], -1, 1)[:, None]
-    wall = np.array([0.84, 0.82, 0.79], np.float32)
-    ceiling = np.array([1.08, 1.02, 0.94], np.float32)
-    floor = np.array([0.66, 0.63, 0.59], np.float32)
-    return np.where(up > 0, wall * (1 - up) + ceiling * up, wall * (1 + up) + floor * (-up))
+    wall = np.array([0.80, 0.77, 0.73], np.float32)
+    ceiling = np.array([1.1, 1.04, 0.95], np.float32)
+    floor = np.array([0.62, 0.59, 0.55], np.float32)
+    colour = np.where(up > 0, wall * (1 - up) + ceiling * up, wall * (1 + up) + floor * (-up))
+    key = np.clip(R @ KEY_DIR, 0, 1)
+    soft = (key ** 6 * 0.55 + key ** 40 * 0.6)[:, None]
+    dark = (np.clip(-R[:, 0], 0, 1) ** 2 * 0.28)[:, None]
+    return colour * (1 - dark) + soft * np.array([1.0, 0.96, 0.9], np.float32)
 
 
 # ---------- geometry: each returns (t, normals(local idx)) for rays D from origin O ----------
@@ -327,7 +335,7 @@ def build(layout):
         glass.append({"axis": 2, "value": z, "lo": (a0 + LEAF / 2, y0 + LEAF / 2), "hi": (a1 - LEAF / 2, y1 - LEAF / 2)})
         # A long pull handle at the free edge, on the outside, joined to a towel bar running across the door towards
         # the hinge side.
-        free = a1 - 70 if hinge == "left" else a0 + 70
+        free = a1 - 120 if hinge == "left" else a0 + 120
         out = z + hd + 48
         cylinder(1, (free, out), 11, 780, 1320)
         for y in (830, 1270):
@@ -362,13 +370,13 @@ def build(layout):
         cylinder(2, (cx, 1120), 9, 12, 70)
         cylinder(0, (1120, 70), 7, cx - 2, cx + 70)
         drains.append((r0 + 90, r1 - 90))
-        lamps.append((np.array([cx, H_ROOM - 2, 330], np.float32), 2.3))
+        lamps.append((np.array([cx, H_ROOM - 2, 330], np.float32), 2.3, (50, 26)))
     # Downlights over the room in front of the enclosure.
     count = max(1, round(width / 1100))
     for i in range(count):
-        lamps.append((np.array([width * (i + 0.5) / count, H_ROOM - 2, z + 1150], np.float32), 2.0))
+        lamps.append((np.array([width * (i + 0.5) / count, H_ROOM - 2, z + 1150], np.float32), 2.1, (62, 20)))
     if not between_walls:
-        lamps.append((np.array([width + 900, H_ROOM - 2, z * 0.5], np.float32), 1.6))
+        lamps.append((np.array([width + 900, H_ROOM - 2, z * 0.5], np.float32), 2.1, (62, 20)))
 
     # What the camera frames: the enclosure (with its back fix), handles included.
     z_min = 0 if back else z - HALF
@@ -481,13 +489,13 @@ def contact_shadow(P, scene):
 def lights(P, n, view, scene, shininess=0.0):
     """Warm downlights (each a wide cone, so they wash the walls in soft scallops) and the room's ambient light.
     Returns the light falling on each point, and a specular term for metal."""
-    E = np.tile(AMBIENT * 0.52, (len(P), 1))
+    E = np.tile(AMBIENT * 0.66, (len(P), 1))
     spec = np.zeros(len(P), np.float32)
-    for position, power in scene["lamps"]:
+    for position, power, (outer, inner) in scene["lamps"]:
         L = position - P
         d2 = (L ** 2).sum(1) / 1e6  # m²
         Ld = L / np.sqrt(d2 * 1e6)[:, None]
-        spot = smoothstep(math.cos(math.radians(64)), math.cos(math.radians(18)), Ld[:, 1])
+        spot = smoothstep(math.cos(math.radians(outer)), math.cos(math.radians(inner)), Ld[:, 1])
         fall = power * spot / (d2 + 0.35)
         E += LAMP * (np.clip((n * Ld).sum(1), 0, 1) * fall)[:, None]
         if shininess:
@@ -521,7 +529,7 @@ def shade(material, P, n, D, grain, scene):
         return colour * E * ao * contact_shadow(P, scene)[:, None] + (0.06 * spec)[:, None] * LAMP
     if material == "ceiling":
         colour = np.full((len(P), 3), 0.9, np.float32) * AMBIENT
-        for position, _ in scene["lamps"]:
+        for position, _, _ in scene["lamps"]:
             d2 = (x - position[0]) ** 2 + (z - position[2]) ** 2
             ring = (d2 < 52 ** 2) & (d2 > 40 ** 2)
             colour = np.where((d2 <= 40 ** 2)[:, None], np.array([1.9, 1.75, 1.5], np.float32), colour)
@@ -530,14 +538,14 @@ def shade(material, P, n, D, grain, scene):
         return colour * (0.7 + 0.3 * ao)
     if material == "gold":
         # Brushed champagne gold: mostly a warm reflection of the room, a fine grain along the profile, soft highlights.
-        albedo = np.array([0.90, 0.74, 0.50], np.float32)
+        albedo = np.array([0.86, 0.71, 0.47], np.float32)
         R = D - 2 * (D * n).sum(1, keepdims=True) * n
         E, spec = lights(P, n, view, scene, shininess=70)
         along = np.take_along_axis(P, grain[:, None], 1)[:, 0]
         across = P.sum(1) - along
         brushed = 1 + 0.09 * (vnoise(across / 0.6, along / 70) - 0.5)
-        colour = albedo * (0.3 * E + 0.62 * env(R)) * brushed[:, None]
-        return colour * (0.55 + 0.45 * ao) + (0.55 * spec)[:, None] * np.array([1.0, 0.92, 0.78], np.float32)
+        colour = albedo * (0.12 * E + 0.72 * env(R)) * brushed[:, None]
+        return colour * (0.6 + 0.4 * ao) + (0.5 * spec)[:, None] * np.array([1.0, 0.9, 0.72], np.float32)
     raise ValueError(material)
 
 
@@ -603,22 +611,23 @@ def render(name):
         d = D[g]
         n = normal(local)
         cos = np.abs(d[:, pane["axis"]])
-        fresnel = (0.045 + 0.955 * (1 - cos) ** 5)[:, None]
+        fresnel = (0.07 + 0.93 * (1 - cos) ** 4)[:, None]
         R = d - 2 * (d * n).sum(1, keepdims=True) * n
         hit_point = O + d * t[local, None]
         along = hit_point[:, 2] if pane["axis"] == 0 else hit_point[:, 0]
         band = ((along * 0.8 - hit_point[:, 1] * 0.45) % 1700) - 520
-        sheen = (0.05 * np.exp(-(band ** 2) / (2 * 150 ** 2)) + 0.022 * np.exp(-((band - 330) ** 2) / (2 * 60 ** 2)))[:, None]
-        tint = np.array([0.935, 0.962, 0.952], np.float32)
+        sheen = (0.075 * np.exp(-(band ** 2) / (2 * 170 ** 2)) + 0.04 * np.exp(-((band - 360) ** 2) / (2 * 55 ** 2)))[:, None]
+        # Seen at a slant the light crosses more glass, so the green-grey tint deepens: a panel seen edge-on reads.
+        tint = np.array([0.91, 0.945, 0.935], np.float32) ** (1 / np.maximum(cos, 0.2))[:, None] ** 0.9
         image[g] = image[g] * tint * (1 - fresnel) + env(R) * fresnel + sheen * np.array([1.0, 0.99, 0.96], np.float32)
 
     image = image.reshape(N, N, 3)
     # Exposure, a soft filmic curve and a very light vignette.
     yy, xx = np.mgrid[0:N, 0:N].astype(np.float32) / N - 0.5
     image *= (1 - 0.14 * (xx * xx + yy * yy) * 2)[..., None]
-    image = np.clip(image * 1.02, 0, None)
-    image = image * (1 + image / 9.0) / (1 + image)
-    image = np.clip(image * 1.62, 0, 1) ** (1 / 1.12)
+    image = np.clip(image * 1.0, 0, None)
+    image = image * (1 + image / 6.0) / (1 + image)
+    image = np.clip(image * 1.68, 0, 1) ** (1 / 1.04)
     out = Image.fromarray((image * 255 + 0.5).astype(np.uint8))
     return out.resize((RES, RES), Image.LANCZOS)
 
