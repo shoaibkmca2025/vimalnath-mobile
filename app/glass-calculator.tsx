@@ -244,6 +244,7 @@ export default function GlassCalculatorScreen() {
             inches={formatInchSizeLH(result.glassWidth, result.glassHeight)}
             detail={`Qty: ${result.glassQuantity}`}
             background={colors.tintFill}
+            valueColor={colors.tint}
           />
 
           {hasColour && (
@@ -351,7 +352,7 @@ function MaterialRow({ item, image }: { item: GlassPlanResult['materials'][numbe
 
 /**
  * Headline result on a tinted background; the title, not the color, says what the size is. `valueColor` colours the
- * size itself, e.g. red for the cutting size, as in the PDF.
+ * size itself, as in the PDF: red for the cutting size, blue for the glass size.
  */
 function SizeCard({ title, value, inches, detail, background, valueColor }: { title: string; value: string; inches: string; detail: string; background: string; valueColor?: string }) {
   return (
