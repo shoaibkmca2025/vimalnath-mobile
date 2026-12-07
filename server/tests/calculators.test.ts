@@ -138,3 +138,18 @@ test('migration 038: the shower photo fills an empty one only, and Door and Doub
   await sql.unsafe(migration);
   assert.equal((await shower()).photo, '/v1/media/0123456789abcdef01234567.webp');
 });
+
+test('migration 039: the flat shower drawings become the 3D pictures, and an uploaded picture stays', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/039_shower_3d_pictures.sql', import.meta.url), 'utf8');
+  await sql`update cutlist_configurations set image = '/v1/media/0123456789abcdef01234567.webp' where system_id = 'shower' and name = 'Fix + Door + Fix'`;
+  await sql.unsafe(migration);
+  const pictures = Object.fromEntries((await read()).cutlist.configurations.shower.map((layout) => [layout.name, layout.image]));
+  assert.deepEqual(pictures, {
+    Door: '/media/images/shower/3d/door.jpg',
+    'Double Door': '/media/images/shower/3d/double-door.jpg',
+    'Fix + Door': '/media/images/shower/3d/fix-door.jpg',
+    'Fix + Door + Fix': '/v1/media/0123456789abcdef01234567.webp',
+    'L Type: Fix + Door + Back Fix': '/media/images/shower/3d/l-fix-door.jpg',
+    'Fix + Door + Door + Fix + Back Fix': '/media/images/shower/3d/l-fix-door-door-fix.jpg',
+  });
+});

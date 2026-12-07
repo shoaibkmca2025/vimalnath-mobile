@@ -79,13 +79,14 @@ export const foldingConfigurations: FoldingConfiguration[] = [
 
 export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
 
-// The layouts the shop asked for (8 Dec 2026), drawn by scripts/draw_shower_tiles.py until photos are supplied. A back
-// fix is the side panel of an L layout, from the front glass back to the wall.
+// The layouts the shop asked for (8 Dec 2026), rendered in 3D by scripts/render_shower_tiles.py in the style of the shop's
+// sample photo (gold frames, clear glass, onyx marble). A back fix is the side panel of an L layout, from the front glass
+// back to the wall.
 export const showerConfigurations: ShowerConfiguration[] = [
-  { name: 'Door', image: require('../../assets/images/shower/door.jpg') },
-  { name: 'Double Door', image: require('../../assets/images/shower/double-door.jpg') },
-  { name: 'Fix + Door', image: require('../../assets/images/shower/config-01.jpg') },
-  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/config-02.jpg') },
-  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/config-03.jpg') },
-  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/config-04.jpg') },
+  { name: 'Door', image: require('../../assets/images/shower/3d/door.jpg') },
+  { name: 'Double Door', image: require('../../assets/images/shower/3d/double-door.jpg') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/3d/fix-door.jpg') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/3d/fix-door-fix.jpg') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/3d/l-fix-door.jpg') },
+  { name: 'Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/3d/l-fix-door-door-fix.jpg') },
 ];

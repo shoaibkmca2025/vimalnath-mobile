@@ -143,7 +143,9 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
     ...(specs.length ? { specs } : null),
     ...(featured ? { featured } : null),
   }));
-  const configurations = (list: { name: string; image: string }[] = []) => list.map((item) => ({ name: item.name, image: image(item.image) ?? {} }));
+  // A picture this app doesn't have (e.g. one the app has since replaced) falls back to its own picture for that layout.
+  const configurations = (list: { name: string; image: string }[] = [], own: Configuration[] = []) =>
+    list.map((item) => ({ name: item.name, image: image(item.image) ?? own.find((mine) => mine.name === item.name)?.image ?? {} }));
   // A shop server from before the shower cubicle's photo sends none for it; the app's own copy shows instead.
   const showerPhoto = cutlistSystems.find((system) => system.id === 'shower')?.photo;
   const systems: CutlistSystem[] = content.cutlist.systems.map(({ photo, ...system }) => ({ ...system, photo: image(photo) ?? (system.id === 'shower' ? showerPhoto : undefined) }));
@@ -164,11 +166,11 @@ function fromServer(content: ServerContent, baseUrl: string): AppContent {
     catalogues: content.priceLists.map(({ url, ...list }) => ({ ...list, ...(url ? { url } : null) })),
     cutlistSystems: [...systems, ...missing],
     configurations: {
-      telescopic: configurations(content.cutlist.configurations.telescopic),
-      synchronized: configurations(content.cutlist.configurations.synchronized),
-      folding: configurations(content.cutlist.configurations.folding),
+      telescopic: configurations(content.cutlist.configurations.telescopic, telescopicConfigurations),
+      synchronized: configurations(content.cutlist.configurations.synchronized, synchronizedConfigurations),
+      folding: configurations(content.cutlist.configurations.folding, foldingConfigurations),
       // Staff can't empty a system in the admin, so none means a shop server from before the shower layouts: the app's own stand in.
-      shower: content.cutlist.configurations.shower?.length ? configurations(content.cutlist.configurations.shower) : showerConfigurations,
+      shower: content.cutlist.configurations.shower?.length ? configurations(content.cutlist.configurations.shower, showerConfigurations) : showerConfigurations,
     },
     // The bar optimizer needs a section to start from, so an emptied list keeps the app's own.
     sections: content.sections.length ? content.sections : BUILT_IN.sections,
