@@ -636,10 +636,14 @@ function showerFixesAndDoor(
   full: Size,
   doorLength: number,
   fixes: { name: string; length: number }[],
-  /** The vertical profile's bar lengths in inches, and any items the layout adds to the list. */
-  options: { verticalBars?: number[]; extras?: MaterialItem[] } = {},
+  /**
+   * The vertical profile's bar lengths in inches; what comes off the door's length for its cutting length (57.525 mm
+   * unless the layout says otherwise); whether the bubble and the inner gasket are shown as two lengths; and any items
+   * the layout adds to the list.
+   */
+  options: { verticalBars?: number[]; doorDeduction?: number; bubbleAndInnerApart?: boolean; extras?: MaterialItem[] } = {},
 ): PlanOutcome {
-  const doorCutting = { cuttingWidth: Math.round(doorLength - 57.525), cuttingHeight: full.height - 44 };
+  const doorCutting = { cuttingWidth: Math.round(doorLength - (options.doorDeduction ?? 57.525)), cuttingHeight: full.height - 44 };
   const door: PanelSize = { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 };
   const fixPanels: PanelSize[] = fixes.map((fix) => ({
     name: fix.name,
@@ -692,7 +696,13 @@ function showerFixesAndDoor(
         { label: 'ODR Connector', value: '2 nos' },
         { label: 'Aluminium Hinges', value: '4 nos' },
         { label: 'Gasket', value: `${vertical.bars.length} nos (8mm)`, note: 'One for each vertical bar' },
-        { label: 'Bubble + Inner Gasket', value: formatFeetRoundedUp(odrLength), note: `As long as the ODR bars, ${formatInches(odrLength)} in all` },
+        options.bubbleAndInnerApart
+          ? {
+              label: 'Bubble + Inner Gasket',
+              value: `${formatFeetRoundedUp(odrLength)} + ${formatFeetRoundedUp(odrLength)}`,
+              note: `Bubble ${formatFeetRoundedUp(odrLength)} + inner gasket ${formatFeetRoundedUp(odrLength)}, each as long as the ODR bars, ${formatInches(odrLength)}`,
+            }
+          : { label: 'Bubble + Inner Gasket', value: formatFeetRoundedUp(odrLength), note: `As long as the ODR bars, ${formatInches(odrLength)} in all` },
         { label: 'Towel Bar with Handle', value: '1 set' },
         ...(options.extras ?? []),
       ],
@@ -719,7 +729,8 @@ const SHOWER_FIX_DOOR: DoorLengthFormula = {
  * Fix + Door + Fix, as specified by Vimalnath (8 Dec 2026): full length 900–3700 mm; the customer gives one fix's length
  * (the left or the right one), Fix 1; Fix 2 is the full length less the door and Fix 1. One material list up to 118″:
  * Vertical from 118″ bars only, and a door magnet set besides Fix + Door's items. So each fix, like the height, can be
- * at most one 118″ bar (2997 mm) long.
+ * at most one 118″ bar (2997 mm) long. Unlike Fix + Door, the door's cutting length is its length − 41.525 mm (as for
+ * Door), and the bubble and the inner gasket are given as two lengths, each as long as the ODR bars.
  */
 const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
   range: SHOWER_DOOR_LENGTH_RANGE,
@@ -749,7 +760,7 @@ const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
         { name: 'Fix 1', length: fixLength },
         { name: 'Fix 2', length: otherFix },
       ],
-      { verticalBars: [118], extras: [{ label: 'Door Magnet', value: '1 set' }] },
+      { verticalBars: [118], doorDeduction: 41.525, bubbleAndInnerApart: true, extras: [{ label: 'Door Magnet', value: '1 set' }] },
     );
   },
 };
