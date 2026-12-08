@@ -303,8 +303,8 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
   ]);
   assert.equal(result.glassQuantity, 3);
   assert.deepEqual(list(result), {
-    // 2 × 2056 + 2 × 742 (the door), 2 × 2100 + 2 × 400 (fix 1) and 2 × 2100 + 2 × 700 (fix 2).
-    Vertical: '3 nos (96″ · 2.44 m) + 1 nos (118″ · 3.00 m) + 2 nos (138″ · 3.51 m)',
+    // 2 × 2056 + 2 × 742 (the door), 2 × 2100 + 2 × 400 (fix 1) and 2 × 2100 + 2 × 700 (fix 2), from 118″ bars only.
+    Vertical: '6 nos (118″ · 3.00 m)',
     ODR: '1 nos (96″ · 2.44 m) + 1 nos (118″ · 3.00 m)',
     'Shutter Connector': '12 nos',
     'ODR Connector': '2 nos',
@@ -312,6 +312,7 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
     Gasket: '6 nos (8mm)',
     'Bubble + Inner Gasket': '18 ft',
     'Towel Bar with Handle': '1 set',
+    'Door Magnet': '1 set',
   });
 
   // The largest: 3000 mm long, 118″ high.
@@ -323,17 +324,26 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
   ]);
   assert.equal(list(largest).Vertical, '8 nos (118″ · 3.00 m)');
   assert.equal(list(largest).ODR, '1 nos (96″ · 2.44 m) + 2 nos (118″ · 3.00 m)');
+  // Up to 3700 mm long; each fix still fits one 118″ vertical bar (2997 mm).
+  assert.deepEqual(sizes(plan([3700, 2400], 1000, 1350)).map((panel) => panel[1]), [1350, 1350, 942]);
+  assert.equal(list(plan([3700, 2400], 1000, 1350)).Vertical, '9 nos (118″ · 3.00 m)');
+  assert.deepEqual(sizes(plan([3700, 2400], 500, 2997)).map((panel) => panel[1]), [2997, 203, 442]);
   // The narrowest fix 2 the glass allows: 24 mm.
   assert.deepEqual(sizes(plan([1900, 2100], 800, 1076))[1], ['Fix 2', 24, 2100, 1, 2077, 1]);
   // Fix + Door is unchanged: one fix, 8 shutter connectors.
   const single = computeGlassPlan('Fix + Door', 1500, 2100, 2, 800);
   assert.ok('result' in single);
   assert.equal(single.result.materials.find((item) => item.label === 'Shutter Connector')?.value, '8 nos');
+  assert.equal(single.result.materials.find((item) => item.label === 'Door Magnet'), undefined);
+  assert.equal(single.result.materials[0]!.value, '2 nos (96″ · 2.44 m) + 2 nos (138″ · 3.51 m)');
 
-  // Out of range: the full length outside 900–3000 mm; the door; the height; no fix entered; either fix without glass.
+  // Out of range: the full length outside 900–3700 mm; the door; the height; no fix entered; either fix without glass or
+  // longer than a 118″ bar.
   for (const [full, doorLength, fixLength] of [
     [[899, 2100], 600, 100],
-    [[3001, 2100], 800, 400],
+    [[3701, 2100], 800, 400],
+    [[3700, 2400], 500, 2998],
+    [[3700, 2400], 500, 202],
     [[1900, 2100], 499, 400],
     [[1900, 2100], 1001, 400],
     [[1900, 1799], 800, 400],

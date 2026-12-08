@@ -632,7 +632,13 @@ function mergedCuts(cuts: { pieces: number; length: number }[]) {
  * Not given by the shop, so taken as: each fix's glass above zero and each fix no longer than a 138″ bar; and, as for
  * Door, one gasket per vertical bar and the bubble and inner gasket as long as the ODR bars, in feet.
  */
-function showerFixesAndDoor(full: Size, doorLength: number, fixes: { name: string; length: number }[]): PlanOutcome {
+function showerFixesAndDoor(
+  full: Size,
+  doorLength: number,
+  fixes: { name: string; length: number }[],
+  /** The vertical profile's bar lengths in inches, and any items the layout adds to the list. */
+  options: { verticalBars?: number[]; extras?: MaterialItem[] } = {},
+): PlanOutcome {
   const doorCutting = { cuttingWidth: Math.round(doorLength - 57.525), cuttingHeight: full.height - 44 };
   const door: PanelSize = { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 };
   const fixPanels: PanelSize[] = fixes.map((fix) => ({
@@ -655,7 +661,7 @@ function showerFixesAndDoor(full: Size, doorLength: number, fixes: { name: strin
         { pieces: 2, length: fix.cuttingWidth },
       ]),
     ]),
-    showerStock(96, 118, 138),
+    showerStock(...(options.verticalBars ?? [96, 118, 138])),
     `two heights and two lengths of the door, then of ${fixes.length === 1 ? 'the fix' : 'each fix'}`,
   );
   const odr = packedRow(
@@ -688,6 +694,7 @@ function showerFixesAndDoor(full: Size, doorLength: number, fixes: { name: strin
         { label: 'Gasket', value: `${vertical.bars.length} nos (8mm)`, note: 'One for each vertical bar' },
         { label: 'Bubble + Inner Gasket', value: formatFeetRoundedUp(odrLength), note: `As long as the ODR bars, ${formatInches(odrLength)} in all` },
         { label: 'Towel Bar with Handle', value: '1 set' },
+        ...(options.extras ?? []),
       ],
     },
   };
@@ -709,8 +716,10 @@ const SHOWER_FIX_DOOR: DoorLengthFormula = {
 };
 
 /**
- * Fix + Door + Fix, as specified by Vimalnath (8 Dec 2026): full length 900–3000 mm; the customer gives one fix's length
- * (the left or the right one), Fix 1; Fix 2 is the full length less the door and Fix 1.
+ * Fix + Door + Fix, as specified by Vimalnath (8 Dec 2026): full length 900–3700 mm; the customer gives one fix's length
+ * (the left or the right one), Fix 1; Fix 2 is the full length less the door and Fix 1. One material list up to 118″:
+ * Vertical from 118″ bars only, and a door magnet set besides Fix + Door's items. So each fix, like the height, can be
+ * at most one 118″ bar (2997 mm) long.
  */
 const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
   range: SHOWER_DOOR_LENGTH_RANGE,
@@ -718,7 +727,7 @@ const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
   plan: (full, doorLength, fixLength) => {
     const error = doorAndHeightError(full, doorLength);
     if (error) return { error };
-    if (full.width < 900 || full.width > 3000) return { error: `Full length must be ${mmAndInches(900)} – ${mmAndInches(3000)}.` };
+    if (full.width < 900 || full.width > 3700) return { error: `Full length must be ${mmAndInches(900)} – ${mmAndInches(3700)}.` };
     if (!fixLength) return { error: 'Enter one fix’s length, the left or the right one, as well.' };
     if (fixLength <= 23) return { error: 'Fix 1 must be more than 23 mm, to leave room for its glass.' };
     const otherFix = full.width - doorLength - fixLength;
@@ -727,10 +736,21 @@ const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
         error: `Fix 2 (full length − door length − fix 1) comes to ${otherFix} mm; it must be more than 23 mm. Make fix 1 or the door shorter, or the full length longer.`,
       };
     }
-    return showerFixesAndDoor(full, doorLength, [
-      { name: 'Fix 1', length: fixLength },
-      { name: 'Fix 2', length: otherFix },
-    ]);
+    // Each fix's top and bottom are cut from one 118″ vertical bar.
+    const longestFix = Math.floor(118 * INCH);
+    if (fixLength > longestFix) return { error: `Fix 1 can be at most ${mmAndInches(longestFix)}, one vertical bar.` };
+    if (otherFix > longestFix) {
+      return { error: `Fix 2 (full length − door length − fix 1) comes to ${otherFix} mm; it can be at most ${mmAndInches(longestFix)}, one vertical bar. Make fix 1 longer.` };
+    }
+    return showerFixesAndDoor(
+      full,
+      doorLength,
+      [
+        { name: 'Fix 1', length: fixLength },
+        { name: 'Fix 2', length: otherFix },
+      ],
+      { verticalBars: [118], extras: [{ label: 'Door Magnet', value: '1 set' }] },
+    );
   },
 };
 
