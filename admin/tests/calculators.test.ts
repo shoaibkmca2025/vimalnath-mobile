@@ -277,3 +277,54 @@ test('shower enclosure fix + door: the full size and the door length give the fi
   }
   assert.ok('error' in computeGlassPlan('Fix + Door', 1500, 2100, 2));
 });
+
+test('shower enclosure fix + door + fix: as Fix + Door, with the door between two equal fixes', () => {
+  const plan = (full: [number, number], doorLength: number) => {
+    const outcome = computeGlassPlan('Fix + Door + Fix', full[0], full[1], 3, doorLength);
+    assert.ok('result' in outcome, `${full} with a ${doorLength} mm door should work`);
+    return outcome.result;
+  };
+  const sizes = (result: ReturnType<typeof plan>) =>
+    result.panels!.map((panel) => [panel.name, panel.cuttingWidth, panel.cuttingHeight, panel.glassWidth, panel.glassHeight, panel.quantity]);
+  assert.equal(asksDoorLength('Fix + Door + Fix'), true);
+  assert.deepEqual(getSystemRange('Fix + Door + Fix'), { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 2997 });
+
+  const result = plan([1900, 2100], 800);
+  // Each fix is half of what the door leaves; glass 23 mm smaller. The door as for Fix + Door.
+  assert.deepEqual(sizes(result), [
+    ['Fix (each)', 550, 2100, 527, 2077, 2],
+    ['Door', 742, 2056, 721, 2035, 1],
+  ]);
+  assert.equal(result.glassQuantity, 3);
+  assert.deepEqual(Object.fromEntries(result.materials.map((item) => [item.label, item.value])), {
+    // 2 × 2056 + 2 × 742 (the door) and 4 × 2100 + 4 × 550 (both fixes).
+    Vertical: '3 nos (96″ · 2.44 m) + 3 nos (138″ · 3.51 m)',
+    ODR: '1 nos (96″ · 2.44 m) + 1 nos (118″ · 3.00 m)',
+    // 4 for each of the three frames.
+    'Shutter Connector': '12 nos',
+    'ODR Connector': '2 nos',
+    'Aluminium Hinges': '4 nos',
+    Gasket: '6 nos (8mm)',
+    'Bubble + Inner Gasket': '18 ft',
+    'Towel Bar with Handle': '1 set',
+  });
+  // An odd millimetre left over: both fixes take the whole mm below.
+  assert.deepEqual(sizes(plan([1901, 2100], 800))[0], ['Fix (each)', 550, 2100, 527, 2077, 2]);
+  // The narrowest fixes: 24 mm each, so 1 mm of glass.
+  assert.deepEqual(sizes(plan([1048, 1800], 1000))[0], ['Fix (each)', 24, 1800, 1, 1777, 2]);
+  // Fix + Door is unchanged: one fix, 8 shutter connectors.
+  const single = computeGlassPlan('Fix + Door', 1500, 2100, 2, 800);
+  assert.ok('result' in single);
+  assert.equal(single.result.materials.find((item) => item.label === 'Shutter Connector')?.value, '8 nos');
+
+  for (const [full, doorLength] of [
+    [[1900, 2100], 499],
+    [[1900, 2100], 1001],
+    [[1900, 1799], 800],
+    [[1900, 2998], 800],
+    [[1047, 1800], 1000],
+    [[8012, 2400], 1000],
+  ] as [[number, number], number][]) {
+    assert.ok('error' in computeGlassPlan('Fix + Door + Fix', full[0], full[1], 3, doorLength), `${full} with a ${doorLength} mm door should be refused`);
+  }
+});

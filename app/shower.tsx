@@ -6,7 +6,7 @@ import { getSystemRange } from '@/lib/glass-calculator';
 import { useAppUI } from '@/providers/AppUIProvider';
 
 /**
- * The Shower Enclosure's layouts. A layout whose cutting-size rule the shop has given (Door and Fix + Door, so far) opens the
+ * The Shower Enclosure's layouts. A layout whose cutting-size rule the shop has given (Door, Fix + Door and Fix + Door + Fix, so far) opens the
  * glass calculator; the others say their sizes are on the way instead of using another system's formula.
  */
 export default function ShowerScreen() {
