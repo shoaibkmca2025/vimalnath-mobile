@@ -12,7 +12,7 @@ import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { formatInches, formatInchSize, formatInchSizeLH, formatMm, formatSizeLH, inchesToMm, mmToInchParts } from '@/lib/format';
 import { ExportSiteNameSheet } from '@/components/ExportSiteNameSheet';
-import { asksDoorLength, computeGlassPlan, getSystemRange, parsePanelCount, planTitle, type GlassPlanResult } from '@/lib/glass-calculator';
+import { asksDoorLength, asksFixLength, computeGlassPlan, getSystemRange, parsePanelCount, planTitle, type GlassPlanResult } from '@/lib/glass-calculator';
 import { buildGlassPlanHtml } from '@/lib/glass-plan-pdf';
 import { SIZE_UNIT_KEY, UNIT_OPTIONS, type LengthUnit } from '@/lib/length-units';
 import { useAppContent } from '@/lib/content-sync';
@@ -27,12 +27,12 @@ type Unit = LengthUnit;
 /** An inch size as read off a tape: whole inches plus sixteenths. */
 type InchSize = { whole: string; sixteenths: number };
 /** The opening (or full size), and the door's length for a layout that asks for it (Fix + Door). */
-type Dimension = 'width' | 'height' | 'doorWidth';
-const DIMENSIONS: Dimension[] = ['width', 'height', 'doorWidth'];
+type Dimension = 'width' | 'height' | 'doorWidth' | 'fixWidth';
+const DIMENSIONS: Dimension[] = ['width', 'height', 'doorWidth', 'fixWidth'];
 
 const EMPTY_INCHES: InchSize = { whole: '', sixteenths: 0 };
-const EMPTY_MM: Record<Dimension, string> = { width: '', height: '', doorWidth: '' };
-const EMPTY_IN: Record<Dimension, InchSize> = { width: EMPTY_INCHES, height: EMPTY_INCHES, doorWidth: EMPTY_INCHES };
+const EMPTY_MM: Record<Dimension, string> = { width: '', height: '', doorWidth: '', fixWidth: '' };
+const EMPTY_IN: Record<Dimension, InchSize> = { width: EMPTY_INCHES, height: EMPTY_INCHES, doorWidth: EMPTY_INCHES, fixWidth: EMPTY_INCHES };
 
 const COLOUR_KEY = 'vimalnath:material-colour';
 /** Profile finishes, as named in the Taiton price list for telescopic kits. */
@@ -64,7 +64,10 @@ export default function GlassCalculatorScreen() {
   const widthLabel = 'Length';
   // Fix + Door is sized from the full opening and the door's length; the fix takes the rest.
   const doorSized = asksDoorLength(systemName);
-  const labelOf = (dimension: Dimension) => ({ width: widthLabel, height: 'Height', doorWidth: `Door ${widthLabel.toLowerCase()}` })[dimension];
+  // Fix + Door + Fix also asks for one fix's length (the left or the right one); the other fix takes the rest.
+  const fixSized = asksFixLength(systemName);
+  const labelOf = (dimension: Dimension) =>
+    ({ width: widthLabel, height: 'Height', doorWidth: `Door ${widthLabel.toLowerCase()}`, fixWidth: `Fix 1 ${widthLabel.toLowerCase()}` })[dimension];
 
   const [unit, setUnit] = useState<Unit>('mm');
   const [mmValues, setMmValues] = useState(EMPTY_MM);
@@ -98,7 +101,8 @@ export default function GlassCalculatorScreen() {
   const widthMm = sizeMm('width');
   const heightMm = sizeMm('height');
   const doorWidthMm = sizeMm('doorWidth');
-  const ready = widthMm > 0 && heightMm > 0 && (!doorSized || doorWidthMm > 0);
+  const fixWidthMm = sizeMm('fixWidth');
+  const ready = widthMm > 0 && heightMm > 0 && (!doorSized || doorWidthMm > 0) && (!fixSized || fixWidthMm > 0);
 
   const changeUnit = (next: Unit) => {
     if (next === unit) return;
@@ -130,7 +134,7 @@ export default function GlassCalculatorScreen() {
   };
 
   const calculate = () => {
-    const outcome = computeGlassPlan(systemName, widthMm, heightMm, panelCount, doorSized ? doorWidthMm : undefined);
+    const outcome = computeGlassPlan(systemName, widthMm, heightMm, panelCount, doorSized ? doorWidthMm : undefined, fixSized ? fixWidthMm : undefined);
     if ('error' in outcome) {
       const range = getSystemRange(systemName);
       // A door-sized layout's messages already give both units.
@@ -186,18 +190,22 @@ export default function GlassCalculatorScreen() {
     >
       <SegmentedControl options={UNIT_OPTIONS} value={unit} onChange={changeUnit} accessibilityLabel="Size unit" style={styles.units} />
 
-      {(doorSized ? (['full', 'door'] as const) : (['opening'] as const)).map((group, index, groups) => {
-        // The door's group asks only its length: it is as tall as the enclosure.
-        const dimensions: Dimension[] = group === 'door' ? ['doorWidth'] : ['width', 'height'];
+      {(doorSized ? (fixSized ? (['full', 'door', 'fix'] as const) : (['full', 'door'] as const)) : (['opening'] as const)).map((group, index, groups) => {
+        // The door's and the fix's groups ask only a length: they are as tall as the enclosure.
+        const single = group === 'door' || group === 'fix';
+        const dimensions: Dimension[] = group === 'door' ? ['doorWidth'] : group === 'fix' ? ['fixWidth'] : ['width', 'height'];
         const lengthMm = sizeMm(dimensions[0]!);
         const heightValueMm = dimensions[1] ? sizeMm(dimensions[1]) : 0;
-        const name = { opening: 'Opening', full: 'Full', door: 'Door' }[group];
-        const footer =
-          group === 'door'
-            ? lengthMm > 0
-              ? `= ${unit === 'mm' ? formatInches(lengthMm) : formatMm(lengthMm)}`
+        const name = { opening: 'Opening', full: 'Full', door: 'Door', fix: 'Fix 1' }[group];
+        const inUnit = unit === 'mm' ? 'mm' : 'inches';
+        const header = group === 'door' ? `Door length in ${inUnit}` : group === 'fix' ? `Fix 1 length (left or right) in ${inUnit}` : `${name} size in ${inUnit}`;
+        const footer = single
+          ? lengthMm > 0
+            ? `= ${unit === 'mm' ? formatInches(lengthMm) : formatMm(lengthMm)}${group === 'fix' ? ' · Fix 2 takes the rest of the length' : ''}`
+            : group === 'fix'
+              ? 'Fix 2 takes the rest of the length.'
               : undefined
-            : lengthMm > 0 && heightValueMm > 0
+          : lengthMm > 0 && heightValueMm > 0
               ? unit === 'mm'
                 ? `= ${formatInchSizeLH(lengthMm, heightValueMm)}`
                 : `= L ${formatMm(lengthMm)} × H ${formatMm(heightValueMm)}`
@@ -205,7 +213,7 @@ export default function GlassCalculatorScreen() {
         return (
           <InsetGroup
             key={group}
-            header={group === 'door' ? `Door length in ${unit === 'mm' ? 'mm' : 'inches'}` : `${name} size in ${unit === 'mm' ? 'mm' : 'inches'}`}
+            header={header}
             footer={footer}
             style={sizeError && index === groups.length - 1 ? styles.groupWithError : undefined}
           >
@@ -246,7 +254,15 @@ export default function GlassCalculatorScreen() {
         label="Calculate"
         onPress={calculate}
         disabled={!ready}
-        accessibilityHint={ready ? undefined : doorSized ? 'Enter the full size and the door length first' : `Enter the ${widthLabel.toLowerCase()} and height first`}
+        accessibilityHint={
+          ready
+            ? undefined
+            : fixSized
+              ? 'Enter the full size, the door length and one fix’s length first'
+              : doorSized
+                ? 'Enter the full size and the door length first'
+                : `Enter the ${widthLabel.toLowerCase()} and height first`
+        }
       />
 
       {result && (

@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { useData } from '@/data/useData';
 import type { CutlistSystemId } from '@/data/types';
 import { formatInchSize, formatInches } from '@/generated/app-lib/format';
-import { asksDoorLength, computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
+import { asksDoorLength, asksFixLength, computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/generated/app-lib/glass-calculator';
 import { formatNumber, plural } from '@/lib/format';
 
 /** From the note on telescopicFormula in the app: Vimalnath checked these four, the rest follow the same rule. */
@@ -31,7 +31,7 @@ function statusOf(name: string, system: string): Status {
   return system === 'shower' || CHECKED.has(systemCode(name)) ? 'checked' : 'extended';
 }
 
-type ExampleSize = { width: number; height: number; doorLength?: number };
+type ExampleSize = { width: number; height: number; doorLength?: number; fixLength?: number };
 
 /**
  * A size inside the allowed range, for the worked example: the middle, rounded to 10 mm. A layout that asks for its
@@ -41,7 +41,9 @@ function exampleSize(name: string): ExampleSize {
   const range = getSystemRange(name);
   if (!range) return { width: 600 * parsePanelCount(name), height: 2400 };
   const width = Math.round((range.minWidth + range.maxWidth) / 20) * 10;
-  return asksDoorLength(name) ? { width: width + 600, height: 2400, doorLength: width } : { width, height: 2400 };
+  if (!asksDoorLength(name)) return { width, height: 2400 };
+  // Fix + Door + Fix: a 300 mm fix entered, so the other takes the remaining 300 mm.
+  return { width: width + 600, height: 2400, doorLength: width, ...(asksFixLength(name) ? { fixLength: 300 } : null) };
 }
 
 /** "L 742 × H 2056", or each panel's when they differ: "Fix L 700 × H 2100 · Door L 742 × H 2056". */
@@ -64,7 +66,7 @@ export default function FormulasPage() {
       db.cutlist.systems.flatMap((system) =>
         (db.cutlist.configurations[system.id] ?? []).map((configuration) => {
           const size = exampleSize(configuration.name);
-          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name), size.doorLength);
+          const outcome = computeGlassPlan(configuration.name, size.width, size.height, parsePanelCount(configuration.name), size.doorLength, size.fixLength);
           return {
             system: system.id as CutlistSystemId,
             systemName: system.name,
@@ -223,6 +225,7 @@ export default function FormulasPage() {
                     <td className="num">
                       {row.size.doorLength && 'Full '}L {formatNumber(row.size.width)} × H {formatNumber(row.size.height)}
                       {row.size.doorLength && ` · Door L ${formatNumber(row.size.doorLength)}`}
+                      {row.size.fixLength && ` · Fix 1 L ${formatNumber(row.size.fixLength)}`}
                     </td>
                     <td className="num">{row.example ? sizesOf(row.example, 'cutting') : '—'}</td>
                     <td className="num">{row.example ? sizesOf(row.example, 'glass') : '—'}</td>
@@ -266,12 +269,17 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
   const [height, setHeight] = useState(String(row.size.height));
   // Fix + Door is sized from the full opening and the door's length.
   const [doorWidth, setDoorWidth] = useState(String(row.size.doorLength ?? ''));
+  const [fixWidth, setFixWidth] = useState(String(row.size.fixLength ?? ''));
   const w = Number(width);
   const h = Number(height);
   const dw = Number(doorWidth);
+  const fw = Number(fixWidth);
   const asksDoor = row.size.doorLength !== undefined;
-  const ready = w > 0 && h > 0 && (!asksDoor || dw > 0);
-  const outcome = ready ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels, asksDoor ? Math.round(dw) : undefined) : null;
+  const asksFix = row.size.fixLength !== undefined;
+  const ready = w > 0 && h > 0 && (!asksDoor || dw > 0) && (!asksFix || fw > 0);
+  const outcome = ready
+    ? computeGlassPlan(row.name, Math.round(w), Math.round(h), row.panels, asksDoor ? Math.round(dw) : undefined, asksFix ? Math.round(fw) : undefined)
+    : null;
   const result: GlassPlanResult | null = outcome && 'result' in outcome ? outcome.result : null;
   // The shop calls the opening's width its length, in every system (as the app's calculator does).
   const widthLabel = 'Length';
@@ -312,6 +320,18 @@ function Tester({ row, names, onPick }: { row: Row; names: string[]; onPick: (na
               value={doorWidth}
               onChange={(event) => setDoorWidth(event.target.value)}
               hint={dw > 0 ? formatInches(dw) : undefined}
+            />
+          )}
+          {asksFix && (
+            <TextField
+              label="Fix 1 length (left or right)"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              suffix="mm"
+              value={fixWidth}
+              onChange={(event) => setFixWidth(event.target.value)}
+              hint={fw > 0 ? `${formatInches(fw)} · Fix 2 takes the rest` : 'Fix 2 takes the rest'}
             />
           )}
         </div>
