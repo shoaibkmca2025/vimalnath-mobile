@@ -641,7 +641,7 @@ function showerFixesAndDoor(
    * unless the layout says otherwise); whether the bubble and the inner gasket are shown as two lengths; and any items
    * the layout adds to the list.
    */
-  options: { verticalBars?: number[]; doorDeduction?: number; bubbleAndInnerApart?: boolean; extras?: MaterialItem[] } = {},
+  options: { verticalBars?: number[]; doorDeduction?: number; fixGlassDeduction?: number; bubbleAndInnerApart?: boolean; extras?: MaterialItem[] } = {},
 ): PlanOutcome {
   const doorCutting = { cuttingWidth: Math.round(doorLength - (options.doorDeduction ?? 57.525)), cuttingHeight: full.height - 44 };
   const door: PanelSize = { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 };
@@ -649,8 +649,8 @@ function showerFixesAndDoor(
     name: fix.name,
     cuttingWidth: fix.length,
     cuttingHeight: full.height,
-    glassWidth: fix.length - 23,
-    glassHeight: full.height - 23,
+    glassWidth: fix.length - (options.fixGlassDeduction ?? 23),
+    glassHeight: full.height - (options.fixGlassDeduction ?? 23),
     quantity: 1,
   }));
   const panels = [...fixPanels, door];
@@ -725,12 +725,16 @@ const SHOWER_FIX_DOOR: DoorLengthFormula = {
   },
 };
 
+/** Fix + Door + Fix: each fix's glass is this much smaller than its cutting size, each way. */
+const FIX_GLASS_OFF = 22;
+
 /**
  * Fix + Door + Fix, as specified by Vimalnath (8 Dec 2026): full length 900–3700 mm; the customer gives one fix's length
  * (the left or the right one), Fix 1; Fix 2 is the full length less the door and Fix 1. One material list up to 118″:
  * Vertical from 118″ bars only, and a door magnet set besides Fix + Door's items. So each fix, like the height, can be
  * at most one 118″ bar (2997 mm) long. Unlike Fix + Door, the door's cutting length is its length − 41.525 mm (as for
- * Door), and the bubble and the inner gasket are given as two lengths, each as long as the ODR bars.
+ * Door), each fix's glass is 22 mm smaller than its cutting size (not 23), and the bubble and the inner gasket are
+ * given as two lengths, each as long as the ODR bars.
  */
 const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
   range: SHOWER_DOOR_LENGTH_RANGE,
@@ -740,11 +744,11 @@ const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
     if (error) return { error };
     if (full.width < 900 || full.width > 3700) return { error: `Full length must be ${mmAndInches(900)} – ${mmAndInches(3700)}.` };
     if (!fixLength) return { error: 'Enter one fix’s length, the left or the right one, as well.' };
-    if (fixLength <= 23) return { error: 'Fix 1 must be more than 23 mm, to leave room for its glass.' };
+    if (fixLength <= FIX_GLASS_OFF) return { error: `Fix 1 must be more than ${FIX_GLASS_OFF} mm, to leave room for its glass.` };
     const otherFix = full.width - doorLength - fixLength;
-    if (otherFix <= 23) {
+    if (otherFix <= FIX_GLASS_OFF) {
       return {
-        error: `Fix 2 (full length − door length − fix 1) comes to ${otherFix} mm; it must be more than 23 mm. Make fix 1 or the door shorter, or the full length longer.`,
+        error: `Fix 2 (full length − door length − fix 1) comes to ${otherFix} mm; it must be more than ${FIX_GLASS_OFF} mm. Make fix 1 or the door shorter, or the full length longer.`,
       };
     }
     // Each fix's top and bottom are cut from one 118″ vertical bar.
@@ -760,7 +764,7 @@ const SHOWER_FIX_DOOR_FIX: DoorLengthFormula = {
         { name: 'Fix 1', length: fixLength },
         { name: 'Fix 2', length: otherFix },
       ],
-      { verticalBars: [118], doorDeduction: 41.525, bubbleAndInnerApart: true, extras: [{ label: 'Door Magnet', value: '1 set' }] },
+      { verticalBars: [118], doorDeduction: 41.525, fixGlassDeduction: FIX_GLASS_OFF, bubbleAndInnerApart: true, extras: [{ label: 'Door Magnet', value: '1 set' }] },
     );
   },
 };

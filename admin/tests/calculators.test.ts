@@ -295,11 +295,11 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
   assert.deepEqual(getSystemRange('Fix + Door + Fix'), { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 2997 });
 
   const result = plan([1900, 2100], 800, 400);
-  // Fix 1 as entered; Fix 2 = full length − door − fix 1; both as tall as the enclosure, glass 23 mm smaller. The door:
+  // Fix 1 as entered; Fix 2 = full length − door − fix 1; both as tall as the enclosure, glass 22 mm smaller. The door:
   // length − 41.525 × height − 44, glass 21 mm smaller.
   assert.deepEqual(sizes(result), [
-    ['Fix 1', 400, 2100, 377, 2077, 1],
-    ['Fix 2', 700, 2100, 677, 2077, 1],
+    ['Fix 1', 400, 2100, 378, 2078, 1],
+    ['Fix 2', 700, 2100, 678, 2078, 1],
     ['Door', 758, 2056, 737, 2035, 1],
   ]);
   assert.equal(result.glassQuantity, 3);
@@ -320,8 +320,8 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
   // The largest: 3000 mm long, 118″ high.
   const largest = plan([3000, 2997], 1000, 1000);
   assert.deepEqual(sizes(largest), [
-    ['Fix 1', 1000, 2997, 977, 2974, 1],
-    ['Fix 2', 1000, 2997, 977, 2974, 1],
+    ['Fix 1', 1000, 2997, 978, 2975, 1],
+    ['Fix 2', 1000, 2997, 978, 2975, 1],
     ['Door', 958, 2953, 937, 2932, 1],
   ]);
   assert.equal(list(largest).Vertical, '8 nos (118″ · 3.00 m)');
@@ -330,8 +330,8 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
   assert.deepEqual(sizes(plan([3700, 2400], 1000, 1350)).map((panel) => panel[1]), [1350, 1350, 958]);
   assert.equal(list(plan([3700, 2400], 1000, 1350)).Vertical, '9 nos (118″ · 3.00 m)');
   assert.deepEqual(sizes(plan([3700, 2400], 500, 2997)).map((panel) => panel[1]), [2997, 203, 458]);
-  // The narrowest fix 2 the glass allows: 24 mm.
-  assert.deepEqual(sizes(plan([1900, 2100], 800, 1076))[1], ['Fix 2', 24, 2100, 1, 2077, 1]);
+  // The narrowest fix 2 the glass allows: 23 mm.
+  assert.deepEqual(sizes(plan([1900, 2100], 800, 1077))[1], ['Fix 2', 23, 2100, 1, 2078, 1]);
   // Fix + Door is unchanged: one fix, 8 shutter connectors, the door − 57.525, one bubble length.
   const single = computeGlassPlan('Fix + Door', 1500, 2100, 2, 800);
   assert.ok('result' in single);
@@ -353,8 +353,8 @@ test('shower enclosure fix + door + fix: one fix entered, the other takes the re
     [[1900, 1799], 800, 400],
     [[1900, 2998], 800, 400],
     [[1900, 2100], 800, undefined],
-    [[1900, 2100], 800, 23],
-    [[1900, 2100], 800, 1077],
+    [[1900, 2100], 800, 22],
+    [[1900, 2100], 800, 1078],
   ] as [[number, number], number, number | undefined][]) {
     assert.ok('error' in fixDoorFix(full, doorLength, fixLength), `${full}, door ${doorLength}, fix ${fixLength} should be refused`);
   }
