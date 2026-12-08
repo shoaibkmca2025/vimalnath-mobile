@@ -79,7 +79,7 @@ Key relations: a purchase belongs to a supplier and has items pointing at a stoc
 ## 5. Workflows
 
 - **Purchase**: draft (editable, deletable) → **Receive goods** → stock goes up for each line, exactly once, and the item's purchase price becomes the bill's rate → payments recorded against the bill. A received bill can't be edited; cancelling it takes the stock back out and keeps the record.
-- **Sale from the app**: placed → confirmed → packed → dispatched → **delivered**: stock goes down once. Moving it back from delivered puts the stock back.
+- **Sale from the app**: placed → confirmed → packed → dispatched → **delivered**: stock goes down once. Moving it back from delivered puts the stock back. Delivered also posts the order's tax invoice (`invoiceDeliveredOrder` in gst.ts, 8 Dec 2026): the draft staff left, with their discounts, or one drafted from the order; when it can't be posted (shop GST details, a line without a rate, the buyer's state, a discount awaiting approval) the order is still delivered, the draft stays, and the Owner and Accountant get an `invoice_not_issued` notification (migration 044). Printing the order then gives the tax invoice, not the estimate.
 - **Customer payment**: against one bill, or one payment split over the oldest bills. Overdue after the credit period (Settings).
 - **Supplier payment**: against one bill, or on account; outstanding = opening balance + received bills − payments.
 - **Stock count**: enter the counted quantity; the difference is recorded as a count.

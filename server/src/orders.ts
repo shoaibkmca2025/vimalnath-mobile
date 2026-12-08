@@ -4,6 +4,7 @@ import type { Sql, TransactionSql } from 'postgres';
 import { z } from 'zod';
 
 import { AppDelivery, deliveryFor } from './addresses.ts';
+import { invoiceDeliveredOrder } from './gst.ts';
 import { orderLink, queueOrderEvent } from './notifications.ts';
 import { notifyCustomer, notifyStaff, rupees as inr } from './notify.ts';
 import { storeCredit } from './returns.ts';
@@ -370,6 +371,23 @@ export function orderAdminRoutes(sql: Sql) {
       if (changed.length) await tx`insert into order_events ${tx(changed.map((row) => ({ order_id: row.id, status, by })))}`;
       // Delivered orders take their items from stock; one moved back from delivered puts them back.
       await moveStockForOrders(tx, changed.map((row) => ({ id: row.id as number, was: row.was as string, now: status })), by);
+      // A delivered order's bill becomes its tax invoice, numbered (gst.ts), in place of the estimate. When it can't be
+      // posted the delivery still stands, and the Owner and the Accountant are told why, to fix it and post it.
+      if (status === 'delivered') {
+        for (const row of changed.filter((one) => one.was !== 'delivered')) {
+          const { problem } = await invoiceDeliveredOrder(tx, row.id as number, by);
+          if (!problem) continue;
+          const [order] = await tx`select number from orders where id = ${row.id}`;
+          await notifyStaff(
+            tx,
+            'invoice_not_issued',
+            { number: order!.number as string, reason: problem },
+            { entityType: 'order', entityId: row.id as number, data: { to: `/orders/${row.id}` } },
+            { roles: ['accountant'] },
+            `invoice_not_issued:${row.id}:${Date.now()}`,
+          );
+        }
+      }
       // Module 10: the customer hears about it on the app's Notifications screen, and as a push if their phone takes them.
       for (const row of changed) await queueOrderEvent(tx, row.id, status);
     });
