@@ -256,6 +256,16 @@
   font-size: var(--text-md);
 }
 
+/* A person named in a page's heading, e.g. an order's customer: on its own line, large and in the main text colour. */
+.page-header__customer {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
 .page-header__actions {
   display: flex;
   flex-wrap: wrap;

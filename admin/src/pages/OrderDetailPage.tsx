@@ -161,7 +161,9 @@ export default function OrderDetailPage() {
         crumbs={[inOrders(order) ? { label: 'Orders', to: '/orders' } : { label: 'Order Requests', to: '/order-requests' }]}
         description={
           <>
-            {order.customer} · {plural(items, 'item')} · {fromAdmin ? 'sent to the customer’s app' : 'placed in the app'} {formatDateTime(order.createdAt)}
+            {/* Whose order it is, first and easy to find; what and when under it. */}
+            <span className="page-header__customer">{order.customer}</span>
+            {plural(items, 'item')} · {fromAdmin ? 'sent to the customer’s app' : 'placed in the app'} {formatDateTime(order.createdAt)}
           </>
         }
         actions={
