@@ -9,12 +9,14 @@ type Props = TextInputProps & {
   error?: string | null;
   /** Fixed unit after the value, e.g. “mm”. */
   unit?: string;
+  /** Fixed text before the value, e.g. “+91” before a mobile number. */
+  prefix?: string;
   /** Use `card` on the grouped background, `fill` on white surfaces. */
   surface?: 'fill' | 'card';
   containerStyle?: StyleProp<ViewStyle>;
 };
 
-export function TextField({ label, error, unit, surface = 'card', containerStyle, style, multiline, accessibilityLabel, ...input }: Props) {
+export function TextField({ label, error, unit, prefix, surface = 'card', containerStyle, style, multiline, accessibilityLabel, ...input }: Props) {
   return (
     <View style={containerStyle}>
       {label && <Text style={styles.label}>{label}</Text>}
@@ -26,6 +28,11 @@ export function TextField({ label, error, unit, surface = 'card', containerStyle
           error ? styles.fieldError : null,
         ]}
       >
+        {prefix && (
+          <Text style={styles.prefix} importantForAccessibility="no">
+            {prefix}
+          </Text>
+        )}
         <TextInput
           placeholderTextColor={colors.tertiaryLabel}
           selectionColor={colors.tint}
@@ -55,5 +62,6 @@ const styles = StyleSheet.create({
   input: { ...type.body, flex: 1, minWidth: 0, minHeight: 46, padding: 0 },
   inputMultiline: { minHeight: 66, textAlignVertical: 'top' },
   unit: { ...type.body, marginLeft: 8, color: colors.secondaryLabel },
+  prefix: { ...type.body, marginRight: 10, paddingRight: 10, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.separator, color: colors.label },
   error: { ...type.footnote, marginTop: 6, marginLeft: 4, color: colors.red },
 });
