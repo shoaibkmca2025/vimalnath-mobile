@@ -593,94 +593,116 @@ type DoorLengthFormula = { range: SizeRange; plan: (full: Size, doorLength: numb
 /** "500 mm (19 11/16″)": the shower's size messages give both, whichever unit was typed. */
 const mmAndInches = (mm: number) => `${mm} mm (${formatInches(mm)})`;
 
+const SHOWER_DOOR_LENGTH_RANGE: SizeRange = { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: Math.floor(118 * INCH) };
+
 /**
  * Shower Enclosure, Fix + Door, as specified by Vimalnath (8 Dec 2026), from the full length and height and the door's
  * length: door length 500–1000 mm, height 1800–3000 mm. Fix cutting size = full length − door length × full height,
  * glass 23 mm smaller each way; door cutting size = door length − 57.525 × full height − 44, glass 21 mm smaller each
  * way. The shop's two cases (full height up to 96″, and up to 118″) have the same material list: Vertical, the same
  * profile for the door's frame and the fix's (two heights and two lengths of each), from 96″, 118″ and 138″ bars; ODR
- * (two full heights and the door's length, as entered) from 96″ and 118″ bars; both by the bar optimizer. So the
- * height stops at 118″ (2997 mm): a taller ODR height doesn't fit a 118″ bar. Not given by the shop, so taken as: the
- * fix glass above zero and the fix no longer than a 138″ bar; and, as for Door, one gasket per vertical bar and the
- * bubble and inner gasket as long as the ODR bars, in feet.
+ * (two full heights and the door's length, as entered) from 96″ and 118″ bars; both by the bar optimizer; 4 shutter
+ * connectors for each frame. So the height stops at 118″ (2997 mm): a taller ODR height doesn't fit a 118″ bar. Not
+ * given by the shop, so taken as: the fix glass above zero and the fix no longer than a 138″ bar; and, as for Door, one
+ * gasket per vertical bar and the bubble and inner gasket as long as the ODR bars, in feet.
+ *
+ * Fix + Door + Fix (the shop asked for it "according to Fix + Door", 8 Dec 2026): the same, with the door between two
+ * equal fixes, each half of what the door leaves (to the mm below), so 4 fix heights and 4 fix lengths of Vertical and
+ * 12 shutter connectors.
  */
-const SHOWER_FIX_DOOR: DoorLengthFormula = {
-  range: { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: Math.floor(118 * INCH) },
-  plan: (full, doorLength) => {
-    const range = SHOWER_FIX_DOOR.range;
-    if (doorLength < range.minWidth || doorLength > range.maxWidth || full.height < range.minHeight || full.height > range.maxHeight) {
-      return {
-        error: `Door length must be ${mmAndInches(range.minWidth)} – ${mmAndInches(range.maxWidth)} and height ${mmAndInches(range.minHeight)} – ${mmAndInches(range.maxHeight)}.`,
-      };
-    }
-    const fixLength = full.width - doorLength;
-    if (fixLength <= 23) return { error: 'Full length must be more than the door’s length + 23 mm, to leave room for the fix glass.' };
-    const longestBar = 138 * INCH;
-    if (fixLength > longestBar) {
-      return { error: `The fix (full length − door length) can be at most ${mmAndInches(Math.floor(longestBar))}, the longest vertical bar.` };
-    }
+function showerFixesAndDoor(fixes: 1 | 2): DoorLengthFormula {
+  const range = SHOWER_DOOR_LENGTH_RANGE;
+  const eachFix = fixes === 1 ? 'the fix' : 'each fix';
+  return {
+    range,
+    plan: (full, doorLength) => {
+      if (doorLength < range.minWidth || doorLength > range.maxWidth || full.height < range.minHeight || full.height > range.maxHeight) {
+        return {
+          error: `Door length must be ${mmAndInches(range.minWidth)} – ${mmAndInches(range.maxWidth)} and height ${mmAndInches(range.minHeight)} – ${mmAndInches(range.maxHeight)}.`,
+        };
+      }
+      const fixLength = Math.floor((full.width - doorLength) / fixes);
+      if (fixLength <= 23) {
+        return {
+          error:
+            fixes === 1
+              ? 'Full length must be more than the door’s length + 23 mm, to leave room for the fix glass.'
+              : 'Full length must be at least the door’s length + 48 mm, to leave room for both fixes’ glass.',
+        };
+      }
+      const longestBar = 138 * INCH;
+      if (fixLength > longestBar) {
+        return {
+          error:
+            fixes === 1
+              ? `The fix (full length − door length) can be at most ${mmAndInches(Math.floor(longestBar))}, the longest vertical bar.`
+              : `Each fix (half of full length − door length) can be at most ${mmAndInches(Math.floor(longestBar))}, the longest vertical bar.`,
+        };
+      }
 
-    const fix = { cuttingWidth: fixLength, cuttingHeight: full.height };
-    const doorCutting = { cuttingWidth: Math.round(doorLength - 57.525), cuttingHeight: full.height - 44 };
-    const panels: PanelSize[] = [
-      { name: 'Fix', ...fix, glassWidth: fix.cuttingWidth - 23, glassHeight: fix.cuttingHeight - 23, quantity: 1 },
-      { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 },
-    ];
-    const doorPanel = panels[1]!;
+      const fix = { cuttingWidth: fixLength, cuttingHeight: full.height };
+      const doorCutting = { cuttingWidth: Math.round(doorLength - 57.525), cuttingHeight: full.height - 44 };
+      const panels: PanelSize[] = [
+        { name: fixes === 1 ? 'Fix' : 'Fix (each)', ...fix, glassWidth: fix.cuttingWidth - 23, glassHeight: fix.cuttingHeight - 23, quantity: fixes },
+        { name: 'Door', ...doorCutting, glassWidth: doorCutting.cuttingWidth - 21, glassHeight: doorCutting.cuttingHeight - 21, quantity: 1 },
+      ];
+      const doorPanel = panels[1]!;
 
-    const vertical = packedRow(
-      'Vertical',
-      [
-        { pieces: 2, length: doorPanel.cuttingHeight },
-        { pieces: 2, length: doorPanel.cuttingWidth },
-        { pieces: 2, length: fix.cuttingHeight },
-        { pieces: 2, length: fix.cuttingWidth },
-      ],
-      showerStock(96, 118, 138),
-      'two heights and two lengths of the door, then of the fix',
-    );
-    const odr = packedRow(
-      'ODR',
-      [
-        { pieces: 2, length: full.height },
-        { pieces: 1, length: doorLength },
-      ],
-      showerStock(96, 118),
-      'two full heights and one door length, as entered',
-    );
-    const odrLength = odr.bars.reduce((sum, bar) => sum + bar, 0);
-    return {
-      result: {
-        openingWidth: full.width,
-        openingHeight: full.height,
-        doorLength,
-        cuttingWidth: doorPanel.cuttingWidth,
-        cuttingHeight: doorPanel.cuttingHeight,
-        glassWidth: doorPanel.glassWidth,
-        glassHeight: doorPanel.glassHeight,
-        glassQuantity: panels.reduce((sum, panel) => sum + panel.quantity, 0),
-        panels,
-        materials: [
-          vertical.item,
-          odr.item,
-          { label: 'Shutter Connector', value: '8 nos' },
-          { label: 'ODR Connector', value: '2 nos' },
-          { label: 'Aluminium Hinges', value: '4 nos' },
-          { label: 'Gasket', value: `${vertical.bars.length} nos (8mm)`, note: 'One for each vertical bar' },
-          { label: 'Bubble + Inner Gasket', value: formatFeetRoundedUp(odrLength), note: `As long as the ODR bars, ${formatInches(odrLength)} in all` },
-          { label: 'Towel Bar with Handle', value: '1 set' },
+      const vertical = packedRow(
+        'Vertical',
+        [
+          { pieces: 2, length: doorPanel.cuttingHeight },
+          { pieces: 2, length: doorPanel.cuttingWidth },
+          { pieces: 2 * fixes, length: fix.cuttingHeight },
+          { pieces: 2 * fixes, length: fix.cuttingWidth },
         ],
-      },
-    };
-  },
-};
+        showerStock(96, 118, 138),
+        `two heights and two lengths of the door, then of ${eachFix}`,
+      );
+      const odr = packedRow(
+        'ODR',
+        [
+          { pieces: 2, length: full.height },
+          { pieces: 1, length: doorLength },
+        ],
+        showerStock(96, 118),
+        'two full heights and one door length, as entered',
+      );
+      const odrLength = odr.bars.reduce((sum, bar) => sum + bar, 0);
+      return {
+        result: {
+          openingWidth: full.width,
+          openingHeight: full.height,
+          doorLength,
+          cuttingWidth: doorPanel.cuttingWidth,
+          cuttingHeight: doorPanel.cuttingHeight,
+          glassWidth: doorPanel.glassWidth,
+          glassHeight: doorPanel.glassHeight,
+          glassQuantity: panels.reduce((sum, panel) => sum + panel.quantity, 0),
+          panels,
+          materials: [
+            vertical.item,
+            odr.item,
+            { label: 'Shutter Connector', value: `${4 * (fixes + 1)} nos` },
+            { label: 'ODR Connector', value: '2 nos' },
+            { label: 'Aluminium Hinges', value: '4 nos' },
+            { label: 'Gasket', value: `${vertical.bars.length} nos (8mm)`, note: 'One for each vertical bar' },
+            { label: 'Bubble + Inner Gasket', value: formatFeetRoundedUp(odrLength), note: `As long as the ODR bars, ${formatInches(odrLength)} in all` },
+            { label: 'Towel Bar with Handle', value: '1 set' },
+          ],
+        },
+      };
+    },
+  };
+}
 
 /** Layouts that ask for the door's length as well as the full size, keyed as SYSTEM_FORMULAS below. */
 const DOOR_LENGTH_FORMULAS: Record<string, DoorLengthFormula> = {
-  'shower:fix + door': SHOWER_FIX_DOOR,
+  'shower:fix + door': showerFixesAndDoor(1),
+  'shower:fix + door + fix': showerFixesAndDoor(2),
 };
 
-/** Whether the layout asks for its door's length as well as the full length and height (Fix + Door). */
+/** Whether the layout asks for its door's length as well as the full length and height (Fix + Door, Fix + Door + Fix). */
 export function asksDoorLength(systemName: string): boolean {
   return systemKey(systemName) in DOOR_LENGTH_FORMULAS;
 }
