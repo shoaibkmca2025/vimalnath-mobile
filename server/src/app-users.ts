@@ -15,6 +15,7 @@ import { InboxIds, isPushService, PreferencesInput, readInboxQuery, webPushKeys 
 import { inbox, markRead, notifyStaff, preferencesOf, remove, savePreferences, unreadOf } from './notify.ts';
 import { AppOrder, appOrders, placeOrder, respondToRequest } from './orders.ts';
 import { countAttempt, dummyHash, hashPassword, MAX_ATTEMPTS, newToken, only, passwordMatches, sha256, type Env } from './staff.ts';
+import { accountStatement } from './statement.ts';
 import { appStock } from './stock.ts';
 import { jsonBody, parse } from './validate.ts';
 
@@ -311,6 +312,8 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
     return c.json({ profile, addresses: await addressesOf(sql, c.get('deviceId')) });
   });
   app.get('/addresses', async (c) => c.json({ addresses: await addressesOf(sql, c.get('deviceId')) }));
+  // The Payments screen: each bill, what's been paid and what's left (statement.ts), as the admin records payments.
+  app.get('/payments', async (c) => c.json(await accountStatement(sql, c.get('deviceId'))));
   app.post('/addresses', jsonBody(AddressInput), async (c) => {
     const id = await saveAddress(sql, c.get('deviceId'), c.req.valid('json'));
     return c.json({ id, addresses: await addressesOf(sql, c.get('deviceId')) }, 201);
