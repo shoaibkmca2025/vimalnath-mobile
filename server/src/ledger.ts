@@ -580,14 +580,14 @@ export function ledgerRoutes(sql: Sql) {
       accounts(sql, 'supplier', asOf),
       sql`
         select
-          coalesce(sum(credit) filter (where type = 'payment' and day = ${asOf}), 0)::float8 as "receivedToday",
-          coalesce(sum(credit) filter (where type = 'payment' and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "receivedMonth",
+          coalesce(sum(credit - debit) filter (where type in ('payment', 'payment_cancelled') and day = ${asOf}), 0)::float8 as "receivedToday",
+          coalesce(sum(credit - debit) filter (where type in ('payment', 'payment_cancelled') and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "receivedMonth",
           coalesce(sum(debit) filter (where type = 'sale' and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "billedMonth"
         from (${customerLines(sql)}) lines where day <= ${asOf}`,
     ]);
     const [paid] = await sql`
-      select coalesce(sum(debit) filter (where type = 'payment' and day = ${asOf}), 0)::float8 as "paidToday",
-        coalesce(sum(debit) filter (where type = 'payment' and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "paidMonth",
+      select coalesce(sum(debit - credit) filter (where type in ('payment', 'payment_cancelled') and day = ${asOf}), 0)::float8 as "paidToday",
+        coalesce(sum(debit - credit) filter (where type in ('payment', 'payment_cancelled') and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "paidMonth",
         coalesce(sum(credit) filter (where type = 'purchase' and day >= ${asOf.slice(0, 8) + '01'}), 0)::float8 as "purchasedMonth"
       from (${supplierLines(sql)}) lines where day <= ${asOf}`;
     const bucketTotal = (list: Account[]) => {
@@ -989,7 +989,8 @@ async function settings(sql: Sql | TransactionSql) {
  * same payment entered twice; it is refused until staff confirm it is a second one.
  */
 async function refuseDuplicate(tx: TransactionSql, party: Party, id: number, amount: number, paidOn: string) {
-  const [recent] =
+  // One form's payments are saved in one transaction, so they share its time: each group is one receipt.
+  const recent =
     party === 'customer'
       ? await tx`
           select sum(amount)::float8 as amount, max(by) as by from (
@@ -1000,8 +1001,8 @@ async function refuseDuplicate(tx: TransactionSql, party: Party, id: number, amo
             select p.amount, p.by, p.created_at from invoice_payments p join sales_invoices i on i.id = p.invoice_id
             where coalesce((select merged_into from customers where id = i.customer_id), i.customer_id) = ${id} and p.paid_on = ${paidOn} and p.voided_at is null
               and p.created_at > now() - interval '10 minutes'
-          ) recent`
-      : await tx`select sum(amount)::float8 as amount, max(by) as by from supplier_payments where supplier_id = ${id} and paid_on = ${paidOn} and created_at > now() - interval '10 minutes'`;
-  if (recent && recent.amount !== null && r2(recent.amount) === r2(amount))
-    throw new HTTPException(409, { message: `${recent.by} recorded ${rupees(amount)} for this account on the same day a few minutes ago. Is this a second payment?`, cause: { field: 'duplicate' } });
+          ) recent group by created_at`
+      : await tx`select sum(amount)::float8 as amount, max(by) as by from supplier_payments where supplier_id = ${id} and paid_on = ${paidOn} and created_at > now() - interval '10 minutes' group by created_at`;
+  const same = recent.find((row) => r2(row.amount as number) === r2(amount));
+  if (same) throw new HTTPException(409, { message: `${same.by} recorded ${rupees(amount)} for this account on the same day a few minutes ago. Is this a second payment?`, cause: { field: 'duplicate' } });
 }
