@@ -13,7 +13,7 @@ import { colors, radius, tabularNums, type } from '@/theme';
 /** While the screen is open it asks the shop again this often, so a payment staff record shows up by itself. */
 const REFRESH_MS = 30_000;
 
-const METHODS: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', return: 'Return refund', store_credit: 'Store credit' };
+const METHODS: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', other: 'Other', return: 'Return refund', store_credit: 'Store credit', adjustment: 'Adjusted by the shop' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "19 Dec 2026" from 2026-12-19, without the time zone moving it a day. */
 const dayLabel = (day: string) => {
@@ -158,7 +158,7 @@ function stateOf(bill: StatementBill): { label: string; color: string } {
 
 function BillRow({ bill }: { bill: StatementBill }) {
   const state = stateOf(bill);
-  const kind = bill.kind === 'bill' ? 'Shop bill' : 'Order';
+  const kind = bill.kind === 'bill' ? 'Shop bill' : bill.kind === 'adjustment' ? 'Account' : 'Order';
   const meta = [`${kind} · ${dayLabel(bill.date)}`, bill.invoice ? `Invoice ${bill.invoice}` : ''].filter(Boolean).join(' · ');
   return (
     <View

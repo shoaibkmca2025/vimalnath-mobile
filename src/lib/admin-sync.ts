@@ -565,7 +565,8 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
 export type PaymentState = 'paid' | 'overdue' | 'due' | 'open' | 'noBill';
 /** One bill the customer owes for: an order, or a bill made at the shop's counter. Days are YYYY-MM-DD. */
 export type StatementBill = {
-  kind: 'order' | 'bill';
+  /** adjustment: an opening balance or adjustment the shop made in its Ledger. */
+  kind: 'order' | 'bill' | 'adjustment';
   id: string;
   number: string;
   invoice?: string;

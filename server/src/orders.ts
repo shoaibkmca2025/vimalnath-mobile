@@ -199,11 +199,11 @@ const BILLED: Status[] = ['placed', 'confirmed', 'packed', 'dispatched', 'delive
 /** ₹100 crore: far above any one order, and inside a Postgres integer. */
 const MAX_RUPEES = 1_000_000_000;
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
-const Payment = z.object({
+export const Payment = z.object({
   orderId: z.number().int().positive().max(2147483647),
   amount: z.number('Enter the amount in rupees.').int('Enter whole rupees.').positive('Enter an amount above ₹0.').max(MAX_RUPEES, 'Enter ₹100 crore or less.'),
   // store_credit: from what the customer holds after a return refunded as store credit.
-  method: z.enum(['cash', 'upi', 'bank', 'cheque', 'store_credit'], 'Choose how they paid.'),
+  method: z.enum(['cash', 'upi', 'bank', 'cheque', 'other', 'store_credit'], 'Choose how they paid.'),
   // A real calendar day, not after tomorrow in UTC: in India it is already tomorrow for the first 5½ hours of the UTC day.
   paidOn: z
     .string()
@@ -250,6 +250,96 @@ export const adminOrders = async (sql: Sql | TransactionSql, where = sql`true`, 
       where ${where}
       order by o.placed_at desc, o.id desc`
   ).map((row) => row.order);
+
+/**
+ * Payments: money a customer paid towards one or more orders, e.g. one cheque split across their oldest bills. All are
+ * saved or none. An order can't be paid past its bill, and only orders in progress or delivered take payments. Used by
+ * the order screens and the Ledger alike, so both check and notify the same way.
+ */
+export async function recordOrderPayments(tx: TransactionSql, payments: z.output<typeof Payment>[], staff: { name: string; id: number }) {
+  const by = staff.name;
+  const ids = [...new Set(payments.map((payment) => payment.orderId))];
+  // Locked, in id order, so two people recording payments at once can't both take an order past its bill.
+  const locked = await tx`select id, number, status, coalesce(bill_amount, total) as bill from orders where id in ${tx(ids)} order by id for update`;
+  const sums = await tx`select order_id, sum(amount)::float8 as paid from order_payments where order_id in ${tx(ids)} group by order_id`;
+  const paid = new Map(sums.map((row) => [row.order_id as number, row.paid as number]));
+  const found = new Map(locked.map((row) => [row.id as number, row]));
+  payments.forEach((payment, index) => {
+    const order = found.get(payment.orderId);
+    if (!order) throw new HTTPException(404, { message: 'That order does not exist.', cause: { field: `payments.${index}.orderId` } });
+    if (!BILLED.includes(order.status)) throw new HTTPException(400, { message: `${order.number} is ${order.status}, so it takes no payments.`, cause: { field: `payments.${index}.orderId` } });
+    const before = paid.get(order.id) ?? 0;
+    if (order.bill === 0) throw new HTTPException(400, { message: `Set the bill amount for ${order.number} first.`, cause: { field: `payments.${index}.amount` } });
+    if (before + payment.amount > order.bill) throw new HTTPException(400, { message: `That is more than ${order.number} still owes (${rupees(order.bill - before)}).`, cause: { field: `payments.${index}.amount` } });
+    paid.set(order.id, before + payment.amount);
+  });
+  // Store credit: each customer's use of it in this request, against what they hold. Their row is locked, so two
+  // people spending the same credit at once can't both succeed.
+  const fromCredit = payments.filter((payment) => payment.method === 'store_credit');
+  if (fromCredit.length) {
+    const owners = await tx`
+      select o.id, coalesce((select merged_into from customers where id = d.customer_id), d.customer_id) as customer_id
+      from orders o join app_devices d on d.id = o.device_id where o.id in ${tx([...new Set(fromCredit.map((payment) => payment.orderId))])}`;
+    const ownerOf = new Map(owners.map((row) => [row.id as number, row.customer_id as number | null]));
+    const spend = new Map<number, number>();
+    for (const payment of fromCredit) {
+      const customer = ownerOf.get(payment.orderId);
+      if (!customer) throw new HTTPException(400, { message: 'This order has no customer record, so it can’t use store credit.', cause: { field: 'payments' } });
+      spend.set(customer, (spend.get(customer) ?? 0) + payment.amount);
+    }
+    for (const [customer, amount] of [...spend].sort((a, b) => a[0] - b[0])) {
+      await tx`select id from customers where id = ${customer} for update`;
+      const available = await storeCredit(tx, customer);
+      if (amount > available) throw new HTTPException(400, { message: `The customer has ${rupees(available)} of store credit, less than ${rupees(amount)}.`, cause: { field: 'payments' } });
+    }
+  }
+  const saved = await tx`insert into order_payments ${tx(payments.map((payment) => ({ order_id: payment.orderId, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, note: payment.note, by })))} returning id, order_id`;
+  // Each order's customer hears what came in and what's left (or that it's paid); the Accountant and Owner hear it too.
+  const details = await tx`
+    select o.id, o.number, o.customer, o.device_id, o.client_order_id, o.source, coalesce(o.bill_amount, o.total) as bill
+    from orders o where o.id in ${tx(ids)}`;
+  for (const order of details) {
+    const received = payments.filter((payment) => payment.orderId === order.id).reduce((sum, payment) => sum + payment.amount, 0);
+    const left = order.bill - (paid.get(order.id) ?? 0);
+    const key = saved.filter((row) => row.order_id === order.id).map((row) => row.id).join(',');
+    const link = orderLink(order as unknown as Parameters<typeof orderLink>[0]);
+    await notifyCustomer(tx, order.device_id, 'payment_received', { amount: inr(received), number: order.number, balance: left > 0 ? `${inr(left)} is still to pay.` : 'It’s paid in full.' }, link, `payment_received:order:${key}`, order.id);
+    if (left <= 0) await notifyCustomer(tx, order.device_id, 'invoice_paid', { number: order.number, total: inr(order.bill) }, link, `invoice_paid:order:${order.id}:${order.bill}`, order.id);
+    await notifyStaff(
+      tx,
+      'payment_recorded',
+      { by, amount: inr(received), customer: order.customer, number: order.number },
+      { entityType: 'order', entityId: order.id, data: { to: `/orders/${order.id}` } },
+      { roles: ['accountant'], except: { id: staff.id } },
+      `payment_recorded:order:${key}`,
+    );
+  }
+  return saved.map((row) => ({ id: row.id as number, orderId: row.order_id as number }));
+}
+
+/**
+ * Removes an order payment entered by mistake, keeping a copy (who recorded and removed it, when, why) for the Ledger.
+ * A return's refund set against the order stays: it is undone from the return. Returns the order's id.
+ */
+export async function cancelOrderPayment(tx: TransactionSql, id: number, by: string, reason: string) {
+  const [payment] = await tx`
+    select p.id, p.order_id, p.amount, p.method, p.paid_on, p.note, p.by, p.created_at, p.refund_id, o.number,
+      coalesce((select merged_into from customers where id = d.customer_id), d.customer_id) as customer_id
+    from order_payments p join orders o on o.id = p.order_id join app_devices d on d.id = o.device_id
+    where p.id = ${id} for update of p`;
+  if (!payment) throw new HTTPException(404, { message: 'That payment has already been removed.' });
+  if (payment.refund_id) {
+    const [settled] = await tx`select r.number from refund_transactions t join sales_returns r on r.id = t.return_id where t.id = ${payment.refund_id}`;
+    throw new HTTPException(409, { message: `This payment is return ${settled?.number ?? ''}’s refund, set against the order. It stays on record.` });
+  }
+  await tx`
+    insert into payment_cancellations ${tx({
+      kind: 'order', payment_id: payment.id, customer_id: payment.customer_id, against: payment.number, amount: payment.amount, method: payment.method,
+      paid_on: payment.paid_on, note: payment.note, recorded_by: payment.by, recorded_at: payment.created_at, cancelled_by: by, reason,
+    })}`;
+  await tx`delete from order_payments where id = ${id}`;
+  return payment.order_id as number;
+}
 
 /**
  * /v1/admin/orders, for Owners and Sales; the inventory team sees and moves only the orders it packs and dispatches. The
@@ -398,77 +488,18 @@ export function orderAdminRoutes(sql: Sql) {
   // saved or none. An order can't be paid past its bill, and only orders in progress or delivered take payments.
   admin.post('/payments', money, jsonBody(z.object({ payments: z.array(Payment).min(1, 'Enter a payment.').max(200) })), async (c) => {
     const { payments } = c.req.valid('json');
-    const { name: by, id: staffId } = c.get('staff');
     const ids = [...new Set(payments.map((payment) => payment.orderId))];
-    await sql.begin(async (tx) => {
-      // Locked, in id order, so two people recording payments at once can't both take an order past its bill.
-      const locked = await tx`select id, number, status, coalesce(bill_amount, total) as bill from orders where id in ${tx(ids)} order by id for update`;
-      const sums = await tx`select order_id, sum(amount)::float8 as paid from order_payments where order_id in ${tx(ids)} group by order_id`;
-      const paid = new Map(sums.map((row) => [row.order_id as number, row.paid as number]));
-      const found = new Map(locked.map((row) => [row.id as number, row]));
-      payments.forEach((payment, index) => {
-        const order = found.get(payment.orderId);
-        if (!order) throw new HTTPException(404, { message: 'That order does not exist.', cause: { field: `payments.${index}.orderId` } });
-        if (!BILLED.includes(order.status)) throw new HTTPException(400, { message: `${order.number} is ${order.status}, so it takes no payments.`, cause: { field: `payments.${index}.orderId` } });
-        const before = paid.get(order.id) ?? 0;
-        if (order.bill === 0) throw new HTTPException(400, { message: `Set the bill amount for ${order.number} first.`, cause: { field: `payments.${index}.amount` } });
-        if (before + payment.amount > order.bill) throw new HTTPException(400, { message: `That is more than ${order.number} still owes (${rupees(order.bill - before)}).`, cause: { field: `payments.${index}.amount` } });
-        paid.set(order.id, before + payment.amount);
-      });
-      // Store credit: each customer's use of it in this request, against what they hold. Their row is locked, so two
-      // people spending the same credit at once can't both succeed.
-      const fromCredit = payments.filter((payment) => payment.method === 'store_credit');
-      if (fromCredit.length) {
-        const owners = await tx`
-          select o.id, coalesce((select merged_into from customers where id = d.customer_id), d.customer_id) as customer_id
-          from orders o join app_devices d on d.id = o.device_id where o.id in ${tx([...new Set(fromCredit.map((payment) => payment.orderId))])}`;
-        const ownerOf = new Map(owners.map((row) => [row.id as number, row.customer_id as number | null]));
-        const spend = new Map<number, number>();
-        for (const payment of fromCredit) {
-          const customer = ownerOf.get(payment.orderId);
-          if (!customer) throw new HTTPException(400, { message: 'This order has no customer record, so it can’t use store credit.', cause: { field: 'payments' } });
-          spend.set(customer, (spend.get(customer) ?? 0) + payment.amount);
-        }
-        for (const [customer, amount] of [...spend].sort((a, b) => a[0] - b[0])) {
-          await tx`select id from customers where id = ${customer} for update`;
-          const available = await storeCredit(tx, customer);
-          if (amount > available) throw new HTTPException(400, { message: `The customer has ${rupees(available)} of store credit, less than ${rupees(amount)}.`, cause: { field: 'payments' } });
-        }
-      }
-      const saved = await tx`insert into order_payments ${tx(payments.map((payment) => ({ order_id: payment.orderId, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, note: payment.note, by })))} returning id, order_id`;
-      // Each order's customer hears what came in and what's left (or that it's paid); the Accountant and Owner hear it too.
-      const details = await tx`
-        select o.id, o.number, o.customer, o.device_id, o.client_order_id, o.source, coalesce(o.bill_amount, o.total) as bill
-        from orders o where o.id in ${tx(ids)}`;
-      for (const order of details) {
-        const received = payments.filter((payment) => payment.orderId === order.id).reduce((sum, payment) => sum + payment.amount, 0);
-        const left = order.bill - (paid.get(order.id) ?? 0);
-        const key = saved.filter((row) => row.order_id === order.id).map((row) => row.id).join(',');
-        const link = orderLink(order as unknown as Parameters<typeof orderLink>[0]);
-        await notifyCustomer(tx, order.device_id, 'payment_received', { amount: inr(received), number: order.number, balance: left > 0 ? `${inr(left)} is still to pay.` : 'It’s paid in full.' }, link, `payment_received:order:${key}`, order.id);
-        if (left <= 0) await notifyCustomer(tx, order.device_id, 'invoice_paid', { number: order.number, total: inr(order.bill) }, link, `invoice_paid:order:${order.id}:${order.bill}`, order.id);
-        await notifyStaff(
-          tx,
-          'payment_recorded',
-          { by, amount: inr(received), customer: order.customer, number: order.number },
-          { entityType: 'order', entityId: order.id, data: { to: `/orders/${order.id}` } },
-          { roles: ['accountant'], except: { id: staffId } },
-          `payment_recorded:order:${key}`,
-        );
-      }
-    });
+    await sql.begin((tx) => recordOrderPayments(tx, payments, c.get('staff')));
     return c.json({ orders: await orders(sql`o.id in ${sql(ids)}`) }, 201);
   });
 
-  // A payment entered by mistake. The activity log keeps who removed it.
+  // A payment entered by mistake. It leaves the order, and a copy stays in payment_cancellations with who removed it,
+  // when and why, so the Ledger shows the payment and its reversal.
   admin.delete('/payments/:paymentId', money, async (c) => {
     const id = parse(OrderIds.element, c.req.param('paymentId'));
-    const [settled] = await sql`
-      select r.number from order_payments p join refund_transactions t on t.id = p.refund_id join sales_returns r on r.id = t.return_id where p.id = ${id}`;
-    if (settled) throw new HTTPException(409, { message: `This payment is return ${settled.number}’s refund, set against the order. It stays on record.` });
-    const [row] = await sql`delete from order_payments where id = ${id} returning order_id`;
-    if (!row) throw new HTTPException(404, { message: 'That payment has already been removed.' });
-    return c.json({ orders: await orders(sql`o.id = ${row.order_id}`) });
+    const reason = (c.req.query('reason') ?? '').trim().slice(0, 300);
+    const orderId = await sql.begin((tx) => cancelOrderPayment(tx, id, c.get('staff').name, reason));
+    return c.json({ orders: await orders(sql`o.id = ${orderId}`) });
   });
 
   // Cash or credit, and what the customer owes for it. The MRP total given back is stored as "the MRP total".

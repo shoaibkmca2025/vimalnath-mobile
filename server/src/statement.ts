@@ -16,7 +16,8 @@ import { indiaDay, r2 } from './gst.ts';
 export type PaymentState = 'paid' | 'overdue' | 'due' | 'open' | 'noBill';
 
 export type StatementBill = {
-  kind: 'order' | 'bill';
+  /** adjustment: an opening balance or adjustment the shop made in its Ledger. */
+  kind: 'order' | 'bill' | 'adjustment';
   id: string;
   /** The order's number (VSC-0057), or the counter bill's invoice number. */
   number: string;
@@ -51,7 +52,7 @@ export async function accountStatement(sql: Sql, deviceId: number, today = india
       select d.id from app_devices d, me
       where d.id = me.account or (me.customer is not null and coalesce((select merged_into from customers where id = d.customer_id), d.customer_id) = me.customer)
     )`;
-  const [orders, bills, payments] = await Promise.all([
+  const [orders, bills, payments, adjustments] = await Promise.all([
     sql`
       with ${scope}
       select o.id::text as id, o.number, 'order' as kind,
@@ -81,21 +82,53 @@ export async function accountStatement(sql: Sql, deviceId: number, today = india
       where p.voided_at is null and i.order_id is null and i.return_id is null and i.status = 'posted' and me.customer is not null
         and coalesce((select merged_into from customers where id = i.customer_id), i.customer_id) = me.customer
       order by 2 desc, 6 desc`,
+    sql`
+      with ${scope}
+      select a.id::text as id, a.kind, to_char(a.entry_date, 'YYYY-MM-DD') as date, a.debit::float8 as debit, a.credit::float8 as credit, a.created_at
+      from ledger_adjustments a, me
+      where a.party = 'customer' and a.cancelled_at is null and me.customer is not null
+        and coalesce((select merged_into from customers where id = a.customer_id), a.customer_id) = me.customer
+      order by a.entry_date, a.id`,
   ]);
-
-  const statementBills: StatementBill[] = [...orders, ...bills].map((row) => {
-    const amount = r2(Number(row.amount));
-    const paid = r2(Number(row.paid));
+  // An opening balance, or an amount the shop added, is owed like a bill (due on its day); an amount it took off is
+  // credited to the oldest bills first, as the shop's Ledger ages it.
+  type Row = { id: string; number: string; kind: StatementBill['kind']; date: string; amount: number; paid: number; invoice: string | null; due: string | null };
+  const label = (kind: string) => (kind === 'opening' ? 'Opening balance' : 'Adjustment');
+  const rows: Row[] = [
+    ...[...orders, ...bills].map((row) => ({
+      id: row.id as string,
+      number: row.number as string,
+      kind: row.kind as StatementBill['kind'],
+      date: row.date as string,
+      amount: r2(Number(row.amount)),
+      paid: r2(Number(row.paid)),
+      invoice: (row.invoice as string | null) ?? null,
+      due: (row.due as string | null) ?? null,
+    })),
+    ...adjustments
+      .filter((row) => Number(row.debit) > 0)
+      .map((row) => ({ id: `a${row.id}`, number: label(row.kind as string), kind: 'adjustment' as const, date: row.date as string, amount: r2(Number(row.debit)), paid: 0, invoice: null, due: row.date as string })),
+  ];
+  const credits = adjustments.filter((row) => Number(row.credit) > 0);
+  let pool = r2(credits.reduce((total, row) => total + Number(row.credit), 0));
+  for (const row of [...rows].sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.date.localeCompare(b.date))) {
+    if (pool <= 0) break;
+    const take = Math.min(pool, Math.max(0, r2(row.amount - row.paid)));
+    row.paid = r2(row.paid + take);
+    pool = r2(pool - take);
+  }
+  const statementBills: StatementBill[] = rows.map((row) => {
+    const { amount, paid } = row;
     const remaining = r2(Math.max(0, amount - paid));
-    const due = (row.due as string | null) ?? undefined;
+    const due = row.due ?? undefined;
     const late = Boolean(due && today > due && remaining > 0);
     const state: PaymentState = amount === 0 && paid === 0 ? 'noBill' : remaining === 0 ? 'paid' : late ? 'overdue' : due ? 'due' : 'open';
     return {
-      kind: row.kind as 'order' | 'bill',
-      id: row.id as string,
-      number: row.number as string,
-      ...(row.invoice ? { invoice: row.invoice as string } : null),
-      date: row.date as string,
+      kind: row.kind,
+      id: row.id,
+      number: row.number,
+      ...(row.invoice ? { invoice: row.invoice } : null),
+      date: row.date,
       amount,
       paid,
       remaining,
@@ -116,6 +149,9 @@ export async function accountStatement(sql: Sql, deviceId: number, today = india
     outstanding: sum(statementBills.map((bill) => bill.remaining)),
     overdue: sum(statementBills.filter((bill) => bill.state === 'overdue').map((bill) => bill.remaining)),
     bills: statementBills,
-    payments: payments.map((row) => ({ id: row.id as string, date: row.date as string, amount: r2(Number(row.amount)), method: row.method as string, against: row.against as string })),
+    payments: [
+      ...payments.map((row) => ({ id: row.id as string, date: row.date as string, amount: r2(Number(row.amount)), method: row.method as string, against: row.against as string })),
+      ...credits.map((row) => ({ id: `a${row.id}`, date: row.date as string, amount: r2(Number(row.credit)), method: 'adjustment', against: label(row.kind as string) })),
+    ].sort((a, b) => b.date.localeCompare(a.date)),
   };
 }

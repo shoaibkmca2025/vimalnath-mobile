@@ -12,6 +12,7 @@ import { discountRoutes } from './discounts.ts';
 import { feedbackAdminRoutes } from './feedback.ts';
 import { gstRoutes } from './gst.ts';
 import { contentRoutes } from './content.ts';
+import { ledgerRoutes } from './ledger.ts';
 import { mediaAdminRoutes, mediaRoutes } from './media.ts';
 import { inboxRoutes, notificationRoutes } from './notifications.ts';
 import { orderAdminRoutes } from './orders.ts';
@@ -58,6 +59,7 @@ export function buildApi(sql: Sql, config: ReturnType<typeof loadConfig>) {
   admin.route('/supplier-returns', supplierReturnRoutes(sql));
   admin.route('/expenses', expenseRoutes(sql));
   admin.route('/reports', reportRoutes(sql));
+  admin.route('/ledger', ledgerRoutes(sql));
   app.route('/v1/admin', admin);
   app.route('/v1/app', appRoutes(sql, { trustProxy: config.TRUST_PROXY }));
   app.route('/v1/media', mediaRoutes(sql));

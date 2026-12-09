@@ -33,8 +33,9 @@ import { jsonBody, parse } from './validate.ts';
  * log, duplicating, reopening a posted bill to correct it, quotations, units, and how bills look.
  */
 
-const METHODS = ['cash', 'upi', 'bank', 'cheque', 'card'] as const;
-const METHOD_LABEL: Record<(typeof METHODS)[number], string> = { cash: 'cash', upi: 'UPI', bank: 'bank transfer', cheque: 'cheque', card: 'card' };
+export const BILL_PAYMENT_METHODS = ['cash', 'upi', 'bank', 'cheque', 'card', 'other'] as const;
+const METHODS = BILL_PAYMENT_METHODS;
+const METHOD_LABEL: Record<(typeof METHODS)[number], string> = { cash: 'cash', upi: 'UPI', bank: 'bank transfer', cheque: 'cheque', card: 'card', other: 'other means' };
 const DAY = 86_400_000;
 const MEDIA = /^\/v1\/media\/[a-f0-9]{24}\.webp$/;
 const Id = z.coerce.number().int().positive().max(2147483647);
@@ -288,6 +289,49 @@ async function saveQuotation(tx: TransactionSql, id: number, input: z.output<typ
 }
 
 // ---------- Routes ----------
+
+export type BillPayment = { amount: number; method: (typeof BILL_PAYMENT_METHODS)[number]; paidOn: string; reference: string; note: string };
+
+/**
+ * Money against a counter bill: in full, in part, or in advance on a draft. Never more than the bill. Used by Billing and
+ * the Ledger alike, so both check and notify the same way. Returns the payment's id.
+ */
+export async function recordBillPayment(tx: TransactionSql, id: number, payment: BillPayment, staff: { name: string; id: number }) {
+  const by = staff.name;
+  const row = await lockBill(tx, id);
+  counterOnly(row);
+  if (row.status === 'cancelled') throw new HTTPException(409, { message: `${row.number} is cancelled, so it takes no payments.` });
+  const [{ paid }] = (await tx`select coalesce(sum(amount), 0)::float8 as paid from invoice_payments where invoice_id = ${id} and voided_at is null`) as unknown as [{ paid: number }];
+  if (r2(paid + payment.amount) > row.total)
+    throw new HTTPException(400, { message: `That’s more than ${row.number ?? 'the bill'} still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
+  const [saved] = await tx`insert into invoice_payments ${tx({ invoice_id: id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, reference: payment.reference, note: payment.note, by })} returning id`;
+  await tx`update sales_invoices set version = version + 1 where id = ${id}`;
+  // The buyer's app hears what came in (and when it's paid in full); the Owner and Accountant hear it too.
+  const left = r2(row.total - paid - payment.amount);
+  const name = row.number ?? `${row.customer_name}’s bill`;
+  const values = { amount: rupees(payment.amount), number: name, balance: left > 0 ? `${rupees(left)} is still to pay.` : 'It’s paid in full.', total: rupees(row.total), customer: row.customer_name, by };
+  const link = { entityType: 'invoice', entityId: id, data: { to: `/billing/${id}` } };
+  for (const account of await accountsOfCustomer(tx, row.customer_id)) {
+    await notifyCustomer(tx, account, 'payment_received', values, { entityType: 'invoice', entityId: id }, `payment_received:bill:${saved!.id}`);
+    if (left <= 0 && row.status === 'posted') await notifyCustomer(tx, account, 'invoice_paid', values, { entityType: 'invoice', entityId: id }, `invoice_paid:bill:${id}`);
+  }
+  await notifyStaff(tx, 'payment_recorded', values, link, { roles: ['accountant'], except: { id: staff.id } }, `payment_recorded:bill:${saved!.id}`);
+  if (left <= 0 && row.status === 'posted') await notifyStaff(tx, 'bill_paid', values, link, { roles: ['accountant'], except: { id: staff.id } }, `bill_paid:${id}`);
+  await event(tx, id, 'payment', by, { note: `${rupees(payment.amount)} by ${METHOD_LABEL[payment.method]}${payment.reference ? ` · ${payment.reference}` : ''}${row.status === 'draft' ? ' (advance)' : ''}` });
+  return saved!.id as number;
+}
+
+/** Voids a counter bill's payment with a reason; it stays on record, and the Ledger shows its reversal. Returns the bill's id. */
+export async function voidBillPayment(tx: TransactionSql, paymentId: number, by: string, reason: string) {
+  const [payment] = await tx`select invoice_id, amount::float8 as amount, voided_at from invoice_payments where id = ${paymentId}`;
+  if (!payment) throw new HTTPException(404, { message: 'That payment does not exist.' });
+  await lockBill(tx, payment.invoice_id);
+  if (payment.voided_at) throw new HTTPException(409, { message: 'That payment is already voided.' });
+  await tx`update invoice_payments set voided_by = ${by}, voided_at = now(), void_reason = ${reason} where id = ${paymentId}`;
+  await tx`update sales_invoices set version = version + 1 where id = ${payment.invoice_id}`;
+  await event(tx, payment.invoice_id, 'payment_voided', by, { note: `${rupees(payment.amount)} voided: ${reason}` });
+  return payment.invoice_id as number;
+}
 
 /** /v1/admin/billing. Owners and Sales make bills; the Accountant reads them and voids payments. */
 export function billingRoutes(sql: Sql) {
@@ -590,46 +634,14 @@ export function billingRoutes(sql: Sql) {
   routes.post('/invoices/:id/payments', makers, jsonBody(Payment), async (c) => {
     const id = parse(Id, c.req.param('id'));
     const payment = c.req.valid('json');
-    const by = c.get('staff').name;
-    await sql.begin(async (tx) => {
-      const row = await lockBill(tx, id);
-      counterOnly(row);
-      if (row.status === 'cancelled') throw new HTTPException(409, { message: `${row.number} is cancelled, so it takes no payments.` });
-      const [{ paid }] = (await tx`select coalesce(sum(amount), 0)::float8 as paid from invoice_payments where invoice_id = ${id} and voided_at is null`) as unknown as [{ paid: number }];
-      if (r2(paid + payment.amount) > row.total)
-        throw new HTTPException(400, { message: `That’s more than the bill still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
-      const [saved] = await tx`insert into invoice_payments ${tx({ invoice_id: id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, reference: payment.reference, note: payment.note, by })} returning id`;
-      await tx`update sales_invoices set version = version + 1 where id = ${id}`;
-      // The buyer's app hears what came in (and when it's paid in full); the Owner and Accountant hear it too.
-      const left = r2(row.total - paid - payment.amount);
-      const name = row.number ?? `${row.customer_name}’s bill`;
-      const values = { amount: rupees(payment.amount), number: name, balance: left > 0 ? `${rupees(left)} is still to pay.` : 'It’s paid in full.', total: rupees(row.total), customer: row.customer_name, by };
-      const link = { entityType: 'invoice', entityId: id, data: { to: `/billing/${id}` } };
-      for (const account of await accountsOfCustomer(tx, row.customer_id)) {
-        await notifyCustomer(tx, account, 'payment_received', values, { entityType: 'invoice', entityId: id }, `payment_received:bill:${saved!.id}`);
-        if (left <= 0 && row.status === 'posted') await notifyCustomer(tx, account, 'invoice_paid', values, { entityType: 'invoice', entityId: id }, `invoice_paid:bill:${id}`);
-      }
-      await notifyStaff(tx, 'payment_recorded', values, link, { roles: ['accountant'], except: { id: c.get('staff').id } }, `payment_recorded:bill:${saved!.id}`);
-      if (left <= 0 && row.status === 'posted') await notifyStaff(tx, 'bill_paid', values, link, { roles: ['accountant'], except: { id: c.get('staff').id } }, `bill_paid:${id}`);
-      await event(tx, id, 'payment', by, { note: `${rupees(payment.amount)} by ${METHOD_LABEL[payment.method]}${payment.reference ? ` · ${payment.reference}` : ''}${row.status === 'draft' ? ' (advance)' : ''}` });
-    });
+    await sql.begin((tx) => recordBillPayment(tx, id, payment, c.get('staff')));
     return c.json(await answer(id), 201);
   });
 
   // A payment entered by mistake, or refunded, is voided with a reason; it stays on record.
   routes.post('/payments/:paymentId/void', only('owner', 'accountant'), jsonBody(z.object({ reason: z.string('Say why it’s voided.').trim().min(1, 'Say why it’s voided.').max(300) })), async (c) => {
     const paymentId = parse(Id, c.req.param('paymentId'));
-    const by = c.get('staff').name;
-    const id = await sql.begin(async (tx) => {
-      const [payment] = await tx`select invoice_id, amount::float8 as amount, voided_at from invoice_payments where id = ${paymentId}`;
-      if (!payment) throw new HTTPException(404, { message: 'That payment does not exist.' });
-      await lockBill(tx, payment.invoice_id);
-      if (payment.voided_at) throw new HTTPException(409, { message: 'That payment is already voided.' });
-      await tx`update invoice_payments set voided_by = ${by}, voided_at = now(), void_reason = ${c.req.valid('json').reason} where id = ${paymentId}`;
-      await tx`update sales_invoices set version = version + 1 where id = ${payment.invoice_id}`;
-      await event(tx, payment.invoice_id, 'payment_voided', by, { note: `${rupees(payment.amount)} voided: ${c.req.valid('json').reason}` });
-      return payment.invoice_id as number;
-    });
+    const id = await sql.begin((tx) => voidBillPayment(tx, paymentId, c.get('staff').name, c.req.valid('json').reason));
     return c.json(await answer(id));
   });
 

@@ -462,8 +462,12 @@ export async function customerBalance(tx: Sql | TransactionSql, customerId: numb
         from sales_invoices i
         where i.order_id is null and i.return_id is null and i.status = 'posted' and i.id <> ${exceptInvoice}
           and coalesce((select merged_into from customers where id = i.customer_id), i.customer_id) = (select id from who)), 0)
+      -- Opening balances and adjustments made in the Ledger.
+      + coalesce((select sum(a.debit - a.credit) from ledger_adjustments a
+        where a.party = 'customer' and a.cancelled_at is null
+          and coalesce((select merged_into from customers where id = a.customer_id), a.customer_id) = (select id from who)), 0)
     )::float8 as owed`;
-  return r2(row!.owed as number);
+  return Math.max(0, r2(row!.owed as number));
 }
 
 /**
