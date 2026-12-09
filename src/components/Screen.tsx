@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, type Href } from 'expo-router';
-import { useRef, type ReactNode, type Ref } from 'react';
-import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type FlatListProps } from 'react-native';
+import { useRef, type ReactElement, type ReactNode, type Ref } from 'react';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type FlatListProps, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandLockup } from '@/components/BrandLockup';
@@ -34,6 +34,8 @@ type ScreenProps = {
   list?: Omit<FlatListProps<any>, 'ListHeaderComponent' | 'onScroll' | 'contentContainerStyle'>;
   /** The content fills the screen below the bar and scrolls itself (e.g. the PDF viewer); no large title. */
   fill?: boolean;
+  /** Pull down to refresh (a RefreshControl), for screens that show the shop's latest figures. */
+  refreshControl?: ReactElement<RefreshControlProps>;
   children: ReactNode;
 };
 
@@ -41,7 +43,7 @@ type ScreenProps = {
  * Screen with an iOS-style navigation bar: menu + brand + cart on tab roots, back button on pushed screens,
  * a large title that scrolls with the content, and a bar separator that appears once content scrolls under it.
  */
-export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing, grouped = false, scrollRef, list, fill = false, children }: ScreenProps) {
+export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing, grouped = false, scrollRef, list, fill = false, refreshControl, children }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const scrollY = useRef(new Animated.Value(0)).current;
   const background = grouped ? colors.groupedBackground : colors.background;
@@ -141,6 +143,7 @@ export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing
         ) : (
           <Animated.ScrollView
             ref={scrollRef}
+            refreshControl={refreshControl}
             onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver })}
             scrollEventThrottle={16}
             contentContainerStyle={styles.content}

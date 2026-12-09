@@ -561,6 +561,30 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
   return request<NotificationPreferences>(await linked(), 'notifications/preferences');
 }
 
+/** paid: nothing left. overdue: past its due day. due: has a due day still to come. open: not delivered, so not due yet. noBill: ₹0 so far. */
+export type PaymentState = 'paid' | 'overdue' | 'due' | 'open' | 'noBill';
+/** One bill the customer owes for: an order, or a bill made at the shop's counter. Days are YYYY-MM-DD. */
+export type StatementBill = {
+  kind: 'order' | 'bill';
+  id: string;
+  number: string;
+  invoice?: string;
+  date: string;
+  amount: number;
+  paid: number;
+  remaining: number;
+  due?: string;
+  state: PaymentState;
+  lateDays: number;
+};
+export type StatementPayment = { id: string; date: string; amount: number; method: string; against: string };
+/** What the customer has paid Vimalnath and what is left, as the shop records it in the admin. */
+export type Statement = { billed: number; paid: number; outstanding: number; overdue: number; bills: StatementBill[]; payments: StatementPayment[] };
+
+export async function fetchPayments(): Promise<Statement> {
+  return request<Statement>(await linked(), 'payments');
+}
+
 export async function saveNotificationPreferences(changes: Partial<NotificationPreferences>): Promise<NotificationPreferences> {
   return request<NotificationPreferences>(await linked(), 'notifications/preferences', changes);
 }
