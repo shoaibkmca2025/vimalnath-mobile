@@ -266,7 +266,8 @@ const byPosting = (a: RawLine, b: RawLine) =>
 
 /**
  * Open bills, with what is left on each after its own payments, and when each is due. Credit not tied to a bill (an
- * advance, store credit, a credit note, an adjustment) is taken off the oldest first, in age().
+ * advance, store credit, a credit note, an adjustment) is taken off the oldest first, in age(). A return refunded in
+ * money, or an exchange's difference collected, posts a debit and a credit that always cancel, so neither is here.
  */
 async function openItems(sql: Sql | TransactionSql, party: Party, partyId?: number) {
   const one = (column: string) => (partyId === undefined ? sql`true` : sql`${sql(column)} = ${partyId}`);
@@ -300,18 +301,6 @@ async function openItems(sql: Sql | TransactionSql, party: Party, partyId?: numb
           to_char(a.entry_date, 'YYYY-MM-DD'), to_char(a.entry_date, 'YYYY-MM-DD'), a.debit::float8, a.debit::float8, null
         from ledger_adjustments a join customers cu on cu.id = a.customer_id
         where a.party = 'customer' and a.cancelled_at is null and a.debit > 0
-        union all
-        -- An exchange's difference charged is owed until collected; its collection is a credit like any other.
-        select own.customer, 'rt:' || t.id, t.id::text, 'other', r.number, to_char(coalesce(t.paid_on, (t.completed_at at time zone 'Asia/Kolkata')::date), 'YYYY-MM-DD'),
-          to_char(coalesce(t.paid_on, (t.completed_at at time zone 'Asia/Kolkata')::date), 'YYYY-MM-DD'), t.amount::float8, t.amount::float8, '/returns/' || r.id
-        from refund_transactions t join sales_returns r on r.id = t.return_id join orders o on o.id = r.order_id join own on own.device = o.device_id
-        where t.status = 'completed' and t.direction = 'in'
-        union all
-        -- A refund paid out in money is a debit; its return's credit (posted with it) is the matching credit.
-        select own.customer, 'rt-money:' || t.id, t.id::text, 'other', r.number, to_char(coalesce(t.paid_on, (t.completed_at at time zone 'Asia/Kolkata')::date), 'YYYY-MM-DD'),
-          to_char(coalesce(t.paid_on, (t.completed_at at time zone 'Asia/Kolkata')::date), 'YYYY-MM-DD'), t.amount::float8, t.amount::float8, '/returns/' || r.id
-        from refund_transactions t join sales_returns r on r.id = t.return_id join orders o on o.id = r.order_id join own on own.device = o.device_id
-        where t.status = 'completed' and t.direction = 'out' and t.method not in ('adjustment', 'store_credit')
       ) items where ${one('party_id')}`;
   }
   return sql`
@@ -504,7 +493,10 @@ const Period = z.object({
 });
 const range = (query: Record<string, string>) => {
   const { from, to } = parse(Period, query);
-  const end = to ?? indiaDay();
+  // A period running past today (this month, this financial year) ends today: nothing is dated later, and ageing is
+  // worked out as of the end.
+  const today = indiaDay();
+  const end = to && to < today ? to : today;
   const start = from ?? financialYear(end).from;
   if (start > end) throw new HTTPException(400, { message: 'The start day is after the end day.' });
   return { from: start, to: end };

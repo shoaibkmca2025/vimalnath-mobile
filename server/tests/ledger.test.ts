@@ -156,6 +156,9 @@ test('customer ledger: bills debit, payments credit, a running balance, totals, 
   // From today: the two orders come in as the balance brought forward.
   const period = await statementOf(owner, 'customers', buyer.id, `?from=${today}&to=${today}`);
   assert.deepEqual([period.opening, period.lines.length, period.totals.debit, period.totals.credit, period.closing], [8000, 3, 1200, 2000, 7200]);
+  // A period running past today (this financial year) ends today.
+  const year = await statementOf(owner, 'customers', buyer.id, `?from=${financialYear(today).from}&to=${financialYear(today).to}`);
+  assert.equal((year as unknown as { to: string }).to, today);
   // Up to a week ago: only the first order.
   const earlier = await statementOf(owner, 'customers', buyer.id, `?from=${daysAgo(30)}&to=${daysAgo(7)}`);
   assert.deepEqual([earlier.opening, earlier.lines.length, earlier.closing], [0, 1, 5000]);

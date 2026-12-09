@@ -155,6 +155,24 @@ Tests: `server/tests/sync.test.ts`, `server/tests/calculators.test.ts`.
 
 Tests: `server/tests/returns.test.ts` (the real-world cases: one item of several, a whole invoice, dearer, cheaper and equal replacements, partial refunds, damaged goods, a rejected return, a supplier return, credit notes, duplicate approval, two people at once, edits after approval, reversal) and `admin/tests/returns.test.ts`.
 
+## 5f. Ledger (built 9 Dec 2026)
+
+**Account statements** (`server/src/ledger.ts`, `/v1/admin/ledger`; the Owner and the Accountant; admin pages under `/ledger`). Every customer's and supplier's account is worked out from the records already kept — orders' bills and tax invoices, counter bills, payments, returns, supplier bills, credit notes — so nothing is entered twice and the ledger can't disagree with them. Migration 045 adds only what had nowhere to live: `ledger_adjustments` (opening balances and journal adjustments), `payment_cancellations` (a removed payment's copy), `ledger_requests` (one record per payment form) and `customers.ledger_closed`; and "Other" as a way to pay.
+
+- **Customer** (Dr = owes more): Dr an order's bill from placing through delivery (on its tax invoice's date once posted) and each posted counter bill; Cr every payment received; Cr a return's value given as store credit or set against another order (spending that credit isn't posted again); a return refunded in money posts its credit and the payout; Dr/Cr opening balances and adjustments. Balance = what the bills say is owed (+ adjustments) − store credit held unspent − any payment beyond a bill.
+- **Supplier** (Cr = the shop owes more): opening balance, received bills, payments, the supplier's credit notes, refunds from them, adjustments. Balance = Purchases' "outstanding" (which now counts Ledger adjustments).
+- **Reversals, not deletions**: a counter bill cancelled after posting, a received purchase bill cancelled, an order or supplier payment removed (its copy kept with who, when and why), a counter-bill payment voided, an adjustment cancelled — each stays on its day and its reversal is posted on the day it was undone.
+- **Statement**: Date, Voucher (OP-/BP-/SP- payments, OB-/JV- adjustments, bill and return numbers), Type, Particulars, Debit, Credit, running balance; balance brought forward for the period chosen (today … financial year, custom, from the beginning); open bills; ageing. Print / save as PDF on A4 with the shop's GST letterhead and page numbers; Share (a summary and the statement as CSV where the browser can); CSV.
+- **Payments from the Ledger**: received from a customer across their open orders and counter bills (oldest due first, or as chosen; orders in whole rupees, counter bills in paise; never more than a bill owes), paid to a supplier against their bills with the rest on account. They go through the same functions as the order, billing and supplier screens (same checks, customer notifications, cash book). Saving the same form twice records it once; the same amount for the same account on the same day within 10 minutes asks first.
+- **Ageing**: from each bill's due date (order: delivery + the credit period, or delivery for cash; counter bill: its due date; supplier bill: bill date + payment days) into not due, 0–30, 31–60, 61–90 and 90+ days. Credit not tied to a bill is taken off the oldest first; the buckets always add up to the balance.
+- **Reports**: day book (every entry, both ledgers), payments received and made by day, month and way of paying (net of cancellations), outstanding with ageing, audit trail (every Ledger action is written to the activity log in the same transaction).
+- **Settings**: the period statements open on, a note printed on statements, customers' opening balances (one active at a time), closing a settled customer account and reopening it, exports. Financial years run April–March; balances carry forward by themselves.
+- **App**: a customer's opening balance and adjustments show on the app's Payments screen (an opening balance as something owed; a credit taken off the oldest bills).
+
+Single shop: there is no branch or company field anywhere in the data, so the Ledger has none.
+
+Tests: `server/tests/ledger.test.ts` (running balance and periods, allocation and its checks, duplicate forms, cancellation reversals for all three payment kinds, returns credited once, store credit, opening balances and adjustments, closing accounts, the supplier ledger matching Purchases, ageing, dashboard and reports, permissions).
+
 ## 6. Roadmap
 
 | Phase | Contents | Status |
@@ -163,6 +181,7 @@ Tests: `server/tests/returns.test.ts` (the real-world cases: one item of several
 | 2. Purchases | Suppliers (profile, ledger, outstanding), purchase bills with items, freight, discount and GST, receive goods → stock in, supplier payments, bill attachment, dashboard purchase cards | ✅ |
 | 3. Billing and GST | Done: GST settings, customer GST details, tax invoices from orders (CGST/SGST or IGST by place of supply, numbered per financial year, print, cancel), purchase tax split and input tax credit review, registers, HSN summary, GSTR-3B working with the legal set-off order, GST payments. Credit notes with returns are done (Phase 4 below). Also done: GSTR-1 working with CSV per section, customer credit limits (migration 028; warned on the customer and their open orders). Counter billing with quotations, payments, templates and category-wise discounts is built (5b above). Next: GSTR-2B upload and matching, debit notes | 🔨 |
 | Returns & Replacements | Customer returns and exchanges with approval, receipt, quality check and restocking rules, refunds and store credit, GST credit notes, supplier returns, dashboard, reports, settings and permissions | ✅ |
+| Ledger | Customer and supplier statements with running balance, payments with allocation, adjustments and opening balances, reversals, ageing, day book, payment reports, audit, print/PDF, CSV | ✅ |
 | 4. Accounts and reports | Expenses, cash and bank book, sales, purchase, stock and GST reports, profit and loss, CSV (opens in Excel) and print (save as PDF); date filters for today, yesterday, this week, month, quarter and financial year | ✅ |
 | 5. Advanced | Barcodes and QR labels, barcode billing, Accountant and Manager roles with permissions, staff notifications, stock ageing, customer-specific prices | ⬜ |
 

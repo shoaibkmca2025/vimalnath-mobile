@@ -1,4 +1,4 @@
-import { formatMoney } from './purchases';
+import { formatMoney } from './purchases.ts';
 import type { GstSettings } from './types';
 
 /** The Ledger (server/src/ledger.ts): account statements for customers and suppliers, built from bills, payments and returns. */
