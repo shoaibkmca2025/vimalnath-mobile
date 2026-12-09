@@ -303,7 +303,7 @@ export async function recordBillPayment(tx: TransactionSql, id: number, payment:
   if (row.status === 'cancelled') throw new HTTPException(409, { message: `${row.number} is cancelled, so it takes no payments.` });
   const [{ paid }] = (await tx`select coalesce(sum(amount), 0)::float8 as paid from invoice_payments where invoice_id = ${id} and voided_at is null`) as unknown as [{ paid: number }];
   if (r2(paid + payment.amount) > row.total)
-    throw new HTTPException(400, { message: `That’s more than ${row.number ?? 'the bill'} still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
+    throw new HTTPException(400, { message: `That’s more than the bill still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
   const [saved] = await tx`insert into invoice_payments ${tx({ invoice_id: id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, reference: payment.reference, note: payment.note, by })} returning id`;
   await tx`update sales_invoices set version = version + 1 where id = ${id}`;
   // The buyer's app hears what came in (and when it's paid in full); the Owner and Accountant hear it too.

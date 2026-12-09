@@ -95,7 +95,7 @@ export type OrderEvent = {
 /** Cash is due on delivery; credit, the Settings' credit period after it. */
 export type PaymentTerms = 'cash' | 'credit';
 /** return: a return's refund set against the order. store_credit: paid from credit the customer holds. */
-export type PaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'return' | 'store_credit';
+export type PaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'other' | 'return' | 'store_credit';
 
 /** Money received towards an order, in whole rupees, on the day staff say it came in (YYYY-MM-DD). */
 export type Payment = { id: string; amount: number; method: PaymentMethod; paidOn: string; note?: string; by: string; at: string };
@@ -505,7 +505,7 @@ export type AppFeedback = {
   customer: { id: number; name: string } | null;
 };
 
-export type ActivityArea = 'orders' | 'returns' | 'purchases' | 'catalogue' | 'calculators' | 'content' | 'settings';
+export type ActivityArea = 'orders' | 'returns' | 'purchases' | 'ledger' | 'catalogue' | 'calculators' | 'content' | 'settings';
 
 /** One change made in the admin, newest first in the log. */
 export type Activity = { id: string; at: string; by: string; area: ActivityArea; summary: string; to?: string };
@@ -814,7 +814,7 @@ export type ShopDetails = { legalName: string; tradeName: string; gstin: string;
 /** A unit a bill line can be in: the stock units, PAIR and the shop's own. `print` is what bills print. */
 export type MeasurementUnit = { code: string; label: string; print: string; builtIn: boolean };
 
-export type BillPaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'card';
+export type BillPaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'card' | 'other';
 /** Money received against a counter bill. Voided ones stay on record. */
 export type BillPayment = {
   id: string;

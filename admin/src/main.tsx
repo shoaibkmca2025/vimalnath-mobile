@@ -14,6 +14,7 @@ import '@/styles/details.css';
 import '@/styles/returns.css';
 import '@/styles/billing.css';
 import '@/styles/notifications.css';
+import '@/styles/ledger.css';
 
 applyTheme(readTheme());
 

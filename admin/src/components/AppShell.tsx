@@ -1,5 +1,6 @@
 import {
   ArchiveIcon,
+  BooksIcon,
   ArrowUUpLeftIcon,
   CashRegisterIcon,
   FilePlusIcon,
@@ -180,6 +181,16 @@ export function AppShell() {
               { to: '/purchases', label: 'Purchases', icon: TruckIcon },
               { to: '/suppliers', label: 'Suppliers', icon: StorefrontIcon },
               { to: '/expenses', label: 'Expenses', icon: ReceiptIcon },
+            ],
+          },
+          {
+            title: 'Ledger',
+            items: [
+              { to: '/ledger', label: 'Ledger Dashboard', icon: BooksIcon, end: true },
+              { to: '/ledger/customers', label: 'Customer Ledger', icon: UsersThreeIcon },
+              { to: '/ledger/suppliers', label: 'Supplier Ledger', icon: StorefrontIcon },
+              { to: '/ledger/reports', label: 'Ledger Reports', icon: ListChecksIcon },
+              { to: '/ledger/settings', label: 'Ledger Settings', icon: SlidersHorizontalIcon },
             ],
           },
           {

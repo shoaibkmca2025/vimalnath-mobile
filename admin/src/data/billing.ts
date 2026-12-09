@@ -14,7 +14,7 @@ export const PAGE_MARGIN: Record<BillingSettings['paperSize'], string> = { A4: '
 /** The @page rule for printing a bill on that paper. */
 export const pageRule = (paper: BillingSettings['paperSize']) => `@page { size: ${PAGE_SIZE[paper]}; margin: ${PAGE_MARGIN[paper]}; }`;
 
-export const BILL_METHODS: Record<BillPaymentMethod, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card' };
+export const BILL_METHODS: Record<BillPaymentMethod, string> = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', cheque: 'Cheque', card: 'Card', other: 'Other' };
 
 export type PayStatus = 'paid' | 'partial' | 'unpaid' | 'overdue';
 export const PAY_STATUS: Record<PayStatus, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'info' }> = {
