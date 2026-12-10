@@ -610,6 +610,25 @@ export function billingRoutes(sql: Sql) {
     return c.json(await answer(copy), 201);
   });
 
+  // The billing format a bill prints in (any bill: counter or order, draft or posted). Only its look changes, never a
+  // figure, so a posted bill may change format; the change is in its history. null: the customer's, else the default.
+  routes.post('/invoices/:id/format', only('owner', 'sales', 'accountant'), jsonBody(z.object({ templateId: Id.nullable() })), async (c) => {
+    const id = parse(Id, c.req.param('id'));
+    const { templateId } = c.req.valid('json');
+    const by = c.get('staff').name;
+    await sql.begin(async (tx) => {
+      const [row] = await tx`select i.number, i.template_id, t.name as was from sales_invoices i left join invoice_templates t on t.id = i.template_id where i.id = ${id} for update of i`;
+      if (!row) throw new HTTPException(404, { message: 'That bill does not exist.' });
+      const [format] = templateId ? await tx`select name, document from invoice_templates where id = ${templateId}` : [];
+      if (templateId && !format) throw new HTTPException(400, { message: 'That billing format has been deleted.', cause: { field: 'templateId' } });
+      if (format && format.document !== 'invoice') throw new HTTPException(400, { message: `${format.name} isn’t a tax invoice format.`, cause: { field: 'templateId' } });
+      if ((row.template_id ?? null) === (templateId ?? null)) return;
+      await tx`update sales_invoices set template_id = ${templateId} where id = ${id}`;
+      await event(tx, id, 'format', by, { note: `Prints in ${format?.name ?? 'the customer’s or default format'}${row.was ? ` (was ${row.was})` : ''}` });
+    });
+    return c.json(await answer(id));
+  });
+
   // Money against a counter bill: in full, in part, or in advance on a draft. Never more than the bill.
   const Payment = z.object({
     amount: z
