@@ -20,6 +20,7 @@ import { GST_RATES, stockRows, type StockRow } from '@/data/stock';
 import type { BillCustomer, BillingSetup, DiscountSetup, InvoiceItem, Quotation, SalesInvoice } from '@/data/types';
 import { useData } from '@/data/useData';
 import { useBilling } from '@/hooks/useBilling';
+import { useFormats } from '@/hooks/useFormats';
 import { ApiError, api } from '@/lib/api';
 
 type Row = {
@@ -58,6 +59,8 @@ type Draft = {
   billDiscountMode: 'pct' | 'amount';
   billDiscount: string;
   allowNegativeStock: boolean;
+  /** The billing format it prints in; '' for the customer's, else the default. */
+  templateId: string;
   rows: Row[];
 };
 type Mode = 'invoice' | 'quotation';
@@ -91,7 +94,7 @@ export default function BillEditorPage() {
   const invoice = mode === 'invoice' && id ? invoices?.find((one) => one.id === id) : undefined;
   const loading = !setup || !discounts || (mode === 'invoice' && id && !invoices) || quote === undefined;
   const title = mode === 'quotation' ? (id ? `Edit ${quote?.number ?? 'Quotation'}` : 'New Quotation') : id ? `Edit ${invoice?.number ?? 'Draft Bill'}` : 'New Bill';
-  const crumbs = [mode === 'quotation' ? { label: 'Quotations', to: '/billing/quotations' } : { label: 'Billing', to: '/billing' }];
+  const crumbs = [mode === 'quotation' ? { label: 'Quotations & Estimates', to: '/billing/quotations' } : { label: 'Billing', to: '/billing' }];
   if (loading || (id && !invoice && !quote))
     return (
       <>
@@ -129,6 +132,7 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
   const { db } = useData();
   const role = readSession()?.role;
   const settings = setup.settings;
+  const { formats } = useFormats();
   const shopState = stateOfGstin(settings.gstin) ?? '';
   const products = useMemo(() => new Map(db.products.map((product) => [product.id, product])), [db.products]);
   const rows = useMemo(() => stockRows(db.products, db.stock), [db.products, db.stock]);
@@ -170,6 +174,7 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
       billDiscountMode: source?.billDiscountPct !== undefined && source?.billDiscountPct !== null ? 'pct' : 'amount',
       billDiscount: source?.billDiscountPct ? String(source.billDiscountPct) : source?.billDiscount ? String(source.billDiscount) : '',
       allowNegativeStock: invoice?.allowNegativeStock ?? false,
+      templateId: source?.templateId ?? '',
       rows: (source?.items ?? []).map(fromItem),
     };
   });
@@ -330,6 +335,7 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
       lineType: row.lineType,
     })),
     ...(mode === 'invoice' ? { dueDate: draft.dueDate || null, allowNegativeStock: draft.allowNegativeStock } : { validUntil: draft.validUntil || null }),
+    templateId: draft.templateId ? Number(draft.templateId) : null,
   });
 
   const save = useCallback(
@@ -347,8 +353,9 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
         if (mode === 'quotation') {
           const answer = await api<{ quotations: Quotation[] }>(quote ? `/billing/quotations/${quote.id}` : '/billing/quotations', quote ? 'PUT' : 'POST', quote ? { ...body(), version: quote.version } : body());
           const saved = answer.quotations[0]!;
-          await api('/activity', 'POST', { area: 'orders', summary: `${quote ? 'Changed' : 'Made'} quotation ${saved.number} for ${saved.customerName} (${formatMoney(saved.total)})`, to: `/billing/quotations/${saved.id}` }).catch(() => null);
-          toast({ message: `Quotation ${saved.number} saved.` });
+          const noun = saved.kind === 'estimate' ? 'estimate' : 'quotation';
+          await api('/activity', 'POST', { area: 'orders', summary: `${quote ? 'Changed' : 'Made'} ${noun} ${saved.number} for ${saved.customerName} (${formatMoney(saved.total)})`, to: `/billing/quotations/${saved.id}` }).catch(() => null);
+          toast({ message: `${noun === 'estimate' ? 'Estimate' : 'Quotation'} ${saved.number} saved.` });
           navigate(`/billing/quotations/${saved.id}`, { replace: true });
           return;
         }
@@ -401,7 +408,9 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
         crumbs={crumbs}
         description={
           mode === 'quotation'
-            ? 'A priced offer in its own series. When the customer agrees, it becomes a bill with the same lines.'
+            ? quote?.kind === 'estimate'
+              ? `The estimate for order ${quote.orderNumber}: set rates, discounts and delivery charges. Once approved, delivery turns it into the order’s tax invoice for the quantities delivered.`
+              : 'A priced offer in its own series. When the customer agrees, it becomes a bill with the same lines.'
             : `${composition ? 'A bill of supply (composition dealer: no GST). ' : ''}Numbered in the ${settings.invoicePrefix || 'invoice'} series when finalized; stock goes out then. Ctrl+S saves the draft, Ctrl+Enter finalizes, F2 adds an item.`
         }
       />
@@ -631,6 +640,16 @@ function Editor({ mode, invoice, quote, setup, discounts, title, crumbs }: { mod
             <CardHeader id="notes-title" title="Notes" />
             <div className="card__body stack">
               <TextAreaField label="Printed on the bill" value={draft.notes} onChange={(event) => set('notes', event.target.value)} rows={3} maxLength={1000} placeholder="e.g. Delivery by Friday. Goods once sold will not be taken back." />
+              <SelectField
+                label="Billing format"
+                value={draft.templateId}
+                onChange={(event) => set('templateId', event.target.value)}
+                options={[
+                  { value: '', label: 'The customer’s, else the default' },
+                  ...(formats ?? []).filter((format) => format.document === (mode === 'quotation' ? 'estimate' : 'invoice')).map((format) => ({ value: format.id, label: `${format.name}${format.isDefault ? ' (default)' : ''}` })),
+                ]}
+                hint="How it prints. It never changes a figure; it can be changed after finalizing too."
+              />
               {mode === 'invoice' && role === 'owner' && (
                 <Switch
                   label="Allow below zero stock for this bill"

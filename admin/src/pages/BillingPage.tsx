@@ -1,4 +1,4 @@
-import { CalendarBlankIcon, ChartLineUpIcon, CheckCircleIcon, DownloadSimpleIcon, FileTextIcon, HourglassIcon, PlusIcon, ReceiptIcon, WalletIcon, XCircleIcon } from '@phosphor-icons/react';
+import { CalendarBlankIcon, ChartLineUpIcon, CheckCircleIcon, DownloadSimpleIcon, FileTextIcon, HourglassIcon, PlusIcon, ReceiptIcon, SwatchesIcon, WalletIcon, XCircleIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -73,14 +73,34 @@ export default function BillingPage() {
       cell: (invoice) => (
         <>
           {invoice.customerName}
-          <div className="cell-sub">{invoice.customerPhone ?? invoice.customerGstin ?? (invoice.orderNumber ? `Order ${invoice.orderNumber}` : '')}</div>
+          <div className="cell-sub">{invoice.customerPhone ?? invoice.customerGstin ?? ''}</div>
         </>
       ),
     },
+    {
+      key: 'order',
+      header: 'Order',
+      sortValue: (invoice) => invoice.orderNumber ?? '',
+      cell: (invoice) =>
+        invoice.orderId ? (
+          <Link to={`/orders/${invoice.orderId}`} className="num" onClick={(event) => event.stopPropagation()}>
+            {invoice.orderNumber}
+          </Link>
+        ) : (
+          <span className="muted">—</span>
+        ),
+    },
     { key: 'total', header: 'Total', align: 'num', sortValue: (invoice) => invoice.total, cell: (invoice) => <strong>{formatMoney(invoice.total)}</strong> },
     {
+      key: 'paid',
+      header: 'Paid',
+      align: 'num',
+      sortValue: (invoice) => balanceOf(invoice, today).paid,
+      cell: (invoice) => (invoice.status !== 'posted' || invoice.paid === undefined ? <span className="muted">—</span> : formatMoney(balanceOf(invoice, today).paid)),
+    },
+    {
       key: 'balance',
-      header: 'Balance',
+      header: 'Outstanding',
       align: 'num',
       sortValue: (invoice) => balanceOf(invoice, today).balance,
       cell: (invoice) => {
@@ -89,7 +109,7 @@ export default function BillingPage() {
         return (
           <>
             <span className={state.status === 'overdue' ? 'money-late' : undefined}>{formatMoney(state.balance)}</span>
-            <div className="cell-sub">{invoice.dueDate && state.balance > 0 ? `Due ${dayLabel(invoice.dueDate)}` : `Paid ${formatMoney(state.paid)}`}</div>
+            {invoice.dueDate && state.balance > 0 && <div className="cell-sub">Due {dayLabel(invoice.dueDate)}</div>}
           </>
         );
       },
@@ -114,6 +134,9 @@ export default function BillingPage() {
         description="Counter bills and every tax invoice, in one series. Bills from the app’s orders are here too; their payments are recorded on the order."
         actions={
           <>
+            <ButtonLink to="/billing/formats" icon={SwatchesIcon}>
+              Billing Formats
+            </ButtonLink>
             {(role === 'owner' || role === 'sales') && (
               <ButtonLink to="/billing/new" variant="primary" icon={PlusIcon} aria-keyshortcuts="Alt+N">
                 New Bill
@@ -125,13 +148,14 @@ export default function BillingPage() {
               onClick={() =>
                 downloadCsv(
                   'vimalnath-bills',
-                  ['Invoice', 'Date', 'Type', 'Customer', 'Phone', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Round off', 'Total', 'Paid', 'Balance', 'Due', 'Status'],
+                  ['Invoice', 'Date', 'Type', 'Order', 'Customer', 'Phone', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Round off', 'Total', 'Paid', 'Outstanding', 'Due', 'Status'],
                   rows.map((invoice) => {
                     const state = balanceOf(invoice, today);
                     return [
                       invoice.number ?? 'Draft',
                       invoice.invoiceDate,
                       SOURCE[invoice.source ?? 'order'],
+                      invoice.orderNumber,
                       invoice.customerName,
                       invoice.customerPhone,
                       invoice.customerGstin,
