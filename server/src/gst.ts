@@ -507,9 +507,10 @@ export const linesOf = (rows: Record<string, unknown>[]) =>
  */
 export async function orderBillInput(tx: TransactionSql, orderId: number) {
   const [order] = await tx`
-    select o.id, o.number, o.status, o.customer, o.phone as order_phone, o.placed_at, o.payment_terms,
+    select o.id, o.number, o.status, o.customer, o.phone as order_phone, o.placed_at, o.payment_terms, o.delivery,
       cu.id as customer_id, cu.name as customer_name, cu.legal_name, cu.gstin, cu.billing_address, cu.state, cu.pincode,
-      d.name as person, d.phone, d.email, d.city
+      d.name as person, d.phone, d.email, d.city, d.business, d.gstin as profile_gstin, d.address_line, d.area, d.landmark,
+      d.state as profile_state, d.pincode as profile_pincode
     from orders o join app_devices d on d.id = o.device_id left join customers cu on cu.id = coalesce((select merged_into from customers where id = d.customer_id), d.customer_id)
     where o.id = ${orderId} for update of o`;
   if (!order) throw new HTTPException(404, { message: 'That order does not exist.' });
@@ -518,30 +519,38 @@ export async function orderBillInput(tx: TransactionSql, orderId: number) {
       s.hsn, s.gst_rate::float8 as gst_rate, s.selling_price::float8 as selling_price, coalesce(s.unit, 'pcs') as unit
     from order_lines l left join stock_items s on s.product_id = l.product_id and s.option_label = coalesce(l.option, '')
     where l.order_id = ${orderId} order by l.position`;
-  const buyer = (order.legal_name || order.customer_name || order.customer) as string;
-  const address = [order.billing_address, order.pincode].filter(Boolean).join(' ');
+  // The buyer as the customer record has them (staff's GST details), else as they gave them in the app: their business,
+  // GSTIN and shop address. The goods go where the order says (checkout's delivery address), else to the buyer.
+  const gstin = ((order.gstin || order.profile_gstin || '') as string).toUpperCase();
+  const buyer = (order.legal_name || order.business || order.customer_name || order.customer) as string;
+  const profileAddress = [order.address_line, order.area, order.landmark ? `near ${order.landmark}` : '', order.city].filter(Boolean).join(', ');
+  const address = order.billing_address ? [order.billing_address, order.pincode].filter(Boolean).join(' ') : [profileAddress, order.profile_pincode].filter(Boolean).join(' ');
+  const delivery = (order.delivery ?? null) as Record<string, string> | null;
+  const state = (order.state || (gstin && GST_STATES[gstin.slice(0, 2)]) || order.profile_state || delivery?.state || '') as string;
+  const shipAddress = delivery?.addressLine ? [[delivery.addressLine, delivery.area, delivery.landmark ? `near ${delivery.landmark}` : '', delivery.city].filter(Boolean).join(', '), delivery.pincode].filter(Boolean).join(' ') : address;
+  const shipName = delivery?.addressLine ? delivery.siteName || buyer : buyer;
   const today = indiaDay();
   const input = {
     invoiceDate: today,
     customerName: buyer,
-    customerGstin: (order.gstin ?? '') as string,
+    customerGstin: gstin,
     billingAddress: address,
-    placeOfSupply: (order.state ?? '') as string,
+    placeOfSupply: state,
     notes: '',
     details: {
       buyerContact: order.person ?? '',
       buyerPhone: order.phone || order.order_phone || '',
       buyerEmail: order.email ?? '',
-      shipName: buyer,
-      shipAddress: address,
-      shipGstin: order.gstin ?? '',
-      shipState: order.state ?? '',
-      shipContact: order.person ?? '',
-      shipPhone: order.phone || order.order_phone || '',
+      shipName,
+      shipAddress,
+      shipGstin: shipName === buyer ? gstin : '',
+      shipState: (delivery?.addressLine && delivery.state) || state,
+      shipContact: (delivery?.addressLine && delivery.receiverName) || order.person || '',
+      shipPhone: (delivery?.addressLine && delivery.contact) || order.phone || order.order_phone || '',
       shipEmail: order.email ?? '',
       reference: `${order.number} dt. ${shortDate(new Date(order.placed_at))}`,
       paymentTerms: order.payment_terms === 'cash' ? 'Cash' : 'Credit',
-      destination: order.city ?? '',
+      destination: (delivery?.addressLine && delivery.city) || order.city || '',
     } as Record<string, string>,
     items: lines.map((line) => ({
       productId: line.product_id as string,

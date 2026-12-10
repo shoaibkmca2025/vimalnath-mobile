@@ -28,6 +28,7 @@ export function customerRoutes(sql: Sql) {
   const customers = (where = sql`true`) => sql`
     select c.id, c.name, c.tags, c.note, c.created_at as "createdAt",
       c.gstin, c.legal_name as "legalName", c.billing_address as "billingAddress", c.state, c.pincode, c.credit_limit as "creditLimit",
+      c.invoice_template_id::text as "invoiceTemplateId",
       -- Contact details come from the customer's apps: each one from the newest profile that gives it, so a second
       -- phone that left the business name blank doesn't hide the one the first phone sent.
       -- A customer billed at the counter has their phone on the record itself; otherwise their app's.
@@ -80,17 +81,24 @@ export function customerRoutes(sql: Sql) {
       state: z.string().trim().max(60).optional(),
       pincode: z.string().trim().regex(/^(\d{6})?$/, 'Enter the 6-digit PIN code.').optional(),
       creditLimit: z.number('Enter the limit in whole rupees.').int('Enter the limit in whole rupees.').min(0, 'Enter ₹0 or more.').max(1_000_000_000, 'Enter ₹100 crore or less.').nullable().optional(),
+      /** The billing format this customer's bills print in (an invoice format); null: the shop's default. */
+      invoiceTemplateId: z.coerce.number().int().positive().max(2147483647).nullable().optional(),
     })
     .refine((change) => Object.keys(change).length > 0, 'Nothing to change.');
 
   admin.patch('/:id', jsonBody(Change), async (c) => {
     const id = parse(CustomerId, c.req.param('id'));
-    const { legalName, billingAddress, creditLimit, ...rest } = c.req.valid('json');
+    const { legalName, billingAddress, creditLimit, invoiceTemplateId, ...rest } = c.req.valid('json');
+    if (invoiceTemplateId) {
+      const [format] = await sql`select document from invoice_templates where id = ${invoiceTemplateId}`;
+      if (!format) throw new HTTPException(400, { message: 'That billing format has been deleted.', cause: { field: 'invoiceTemplateId' } });
+      if (format.document !== 'invoice') throw new HTTPException(400, { message: 'Choose a tax invoice format for the customer’s bills.', cause: { field: 'invoiceTemplateId' } });
+    }
     const role = c.get('staff').role;
     // The credit limit is a money decision (the Owner's and the Accountant's); the rest of the profile is for Owners and Sales.
     if (creditLimit !== undefined && role !== 'owner' && role !== 'accountant') throw new HTTPException(403, { message: 'Only the Owner or the Accountant sets a credit limit.' });
-    if (role === 'accountant' && (Object.keys(rest).length || legalName !== undefined || billingAddress !== undefined)) throw new HTTPException(403, { message: 'The Accountant sets the credit limit; the rest of the profile is for the Owner and Sales.' });
-    const change = { ...rest, ...(legalName === undefined ? {} : { legal_name: legalName }), ...(billingAddress === undefined ? {} : { billing_address: billingAddress }), ...(creditLimit === undefined ? {} : { credit_limit: creditLimit }) };
+    if (role === 'accountant' && (Object.keys(rest).length || legalName !== undefined || billingAddress !== undefined || invoiceTemplateId !== undefined)) throw new HTTPException(403, { message: 'The Accountant sets the credit limit; the rest of the profile is for the Owner and Sales.' });
+    const change = { ...rest, ...(legalName === undefined ? {} : { legal_name: legalName }), ...(billingAddress === undefined ? {} : { billing_address: billingAddress }), ...(creditLimit === undefined ? {} : { credit_limit: creditLimit }), ...(invoiceTemplateId === undefined ? {} : { invoice_template_id: invoiceTemplateId }) };
     const [row] = await sql`update customers set ${sql(change)} where id = ${id} and merged_into is null returning id`;
     if (!row) throw new HTTPException(404, { message: 'That customer does not exist.' });
     return c.json(await one(id));
