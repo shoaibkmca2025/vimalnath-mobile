@@ -9,6 +9,7 @@ import {
   cancelInvoice,
   computeInvoice,
   customerBalance,
+  draftOrderInvoice,
   financialYear,
   gstSettings,
   indiaDay,
@@ -656,8 +657,46 @@ export function billingRoutes(sql: Sql) {
     return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) }, 201);
   });
 
+  // An estimate for an order: priced from the order as its invoice would be, in its own EST series, one open at a time.
+  // Staff change its prices and discounts, add delivery charges, send it, approve it; delivery turns it into the invoice.
+  routes.post('/estimates', makers, jsonBody(z.object({ orderId: Id })), async (c) => {
+    const { orderId } = c.req.valid('json');
+    const by = c.get('staff').name;
+    const id = await sql.begin(async (tx) => {
+      const { order, input } = await orderBillInput(tx, orderId);
+      if (!['placed', 'confirmed', 'packed', 'dispatched'].includes(order.status))
+        throw new HTTPException(409, { message: order.status === 'delivered' ? `${order.number} is delivered, so it has its tax invoice.` : `${order.number} is ${order.status}, so it takes no estimate.` });
+      const [invoice] = await tx`select number from sales_invoices where order_id = ${orderId} and status <> 'cancelled' and return_id is null`;
+      if (invoice) throw new HTTPException(409, { message: invoice.number ? `${order.number} already has invoice ${invoice.number}.` : `${order.number} already has a draft invoice: set its prices there.` });
+      const [open] = await tx`select number from quotations where order_id = ${orderId} and kind = 'estimate' and status not in ('cancelled', 'expired')`;
+      if (open) throw new HTTPException(409, { message: `${order.number} already has estimate ${open.number}.` });
+      const settings = await billingSettings(tx);
+      const year = financialYear(input.invoiceDate);
+      const [counter] = await tx`
+        insert into invoice_counters (series, financial_year, last_number) values ('estimate', ${year}, 1)
+        on conflict (series, financial_year) do update set last_number = invoice_counters.last_number + 1 returning last_number`;
+      const number = invoiceNumber('EST', year, counter!.last_number as number);
+      const [row] = await tx`
+        insert into quotations ${tx({ number, financial_year: year, quote_date: input.invoiceDate, customer_name: input.customerName, created_by: by, kind: 'estimate', order_id: orderId })}
+        returning id`;
+      await saveQuotation(
+        tx,
+        row!.id as number,
+        parse(Quotation, {
+          ...input,
+          customerId: order.customer_id ?? null,
+          customerPhone: input.details.buyerPhone ?? '',
+          validUntil: isoDay(new Date(Date.parse(input.invoiceDate) + Number(settings.quotationDays) * DAY)),
+        }),
+      );
+      await tx`insert into activity_log ${tx({ by, area: 'orders', summary: `Made estimate ${number} for order ${order.number}`, to_path: `/billing/quotations/${row!.id}` })}`;
+      return row!.id as number;
+    });
+    return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) }, 201);
+  });
+
   const lockQuotation = async (tx: TransactionSql, id: number, version?: number) => {
-    const [row] = await tx`select id, number, status, version, invoice_id from quotations where id = ${id} for update`;
+    const [row] = await tx`select id, number, status, version, invoice_id, kind, order_id, total::float8 as total from quotations where id = ${id} for update`;
     if (!row) throw new HTTPException(404, { message: 'That quotation does not exist.' });
     if (version !== undefined && row.version !== version) throw new HTTPException(409, { message: `${row.number} was just changed. Reload to see what changed, then try again.` });
     return row;
@@ -682,6 +721,17 @@ export function billingRoutes(sql: Sql) {
       const row = await lockQuotation(tx, id, version);
       if (!QUOTE_MOVES[row.status]?.includes(to)) throw new HTTPException(409, { message: `${row.number} is ${row.status}, so it can’t be marked ${to}.` });
       await tx`update quotations set status = ${to}, version = version + 1, updated_at = now() where id = ${id}`;
+      const what = row.kind === 'estimate' ? 'estimate' : 'quotation';
+      const moved = { sent: 'Sent', accepted: 'Approved', expired: 'Marked expired', cancelled: 'Cancelled' }[to];
+      await tx`insert into activity_log ${tx({ by: c.get('staff').name, area: 'orders', summary: `${moved} ${what} ${row.number}`, to_path: `/billing/quotations/${id}` })}`;
+      // The customer sees a sent estimate on their order in the app, and hears about it once.
+      if (row.kind === 'estimate' && to === 'sent') {
+        const [order] = await tx`select id, number, device_id, client_order_id, source from orders where id = ${row.order_id}`;
+        if (order) {
+          const data: Record<string, string> = order.client_order_id && order.source !== 'admin' ? { orderId: order.client_order_id } : { shopOrderId: String(order.id) };
+          await notifyCustomer(tx, order.device_id, 'estimate_sent', { order: order.number, number: row.number, total: rupees(row.total) }, { entityType: 'order', entityId: order.id, data }, `estimate_sent:${id}`, order.id);
+        }
+      }
     });
     return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) });
   });
@@ -692,6 +742,12 @@ export function billingRoutes(sql: Sql) {
     const by = c.get('staff').name;
     const invoiceId = await sql.begin(async (tx) => {
       const row = await lockQuotation(tx, id, c.req.valid('json').version);
+      // An order's estimate becomes that order's invoice (draftOrderInvoice), once approved; never a second one.
+      if (row.kind === 'estimate') {
+        if (row.status === 'converted') throw new HTTPException(409, { message: `${row.number} is already the order’s invoice.` });
+        if (row.status !== 'accepted') throw new HTTPException(409, { message: `Approve ${row.number} first: only an approved estimate becomes the tax invoice.` });
+        return draftOrderInvoice(tx, row.order_id as number, by);
+      }
       if (row.invoice_id) throw new HTTPException(409, { message: `${row.number} is already an invoice.` });
       if (!['draft', 'sent', 'accepted', 'expired'].includes(row.status)) throw new HTTPException(409, { message: `${row.number} is ${row.status}, so it can’t become an invoice.` });
       const [quote] = await tx`select * from quotations where id = ${id}`;
