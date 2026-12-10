@@ -438,6 +438,12 @@ export type SalesInvoice = {
   cancelledBy?: string;
   cancelledAt?: string;
   cancelReason?: string;
+  /** The billing format chosen for it; missing: the customer's, else the default (data/formats.ts pickFormat). */
+  templateId?: string;
+  customerTemplateId?: string;
+  /** An order's invoice: the order's status, and when the customer confirmed in the app that it arrived. */
+  orderStatus?: OrderStatus;
+  receivedConfirmedAt?: string;
 };
 
 /** What a tax invoice prints besides the buyer's GST details: contacts, ship-to, and delivery and order references. */
@@ -908,11 +914,60 @@ export type Quotation = {
   notes?: string;
   invoiceId?: string;
   invoiceNumber?: string;
+  invoiceStatus?: SalesInvoice['status'];
+  /** estimate: an order's estimate (EST series), which becomes that order's tax invoice once approved. */
+  kind: 'quotation' | 'estimate';
+  orderId?: string;
+  orderNumber?: string;
+  orderStatus?: OrderStatus;
+  details?: InvoiceDetails;
+  templateId?: string;
+  customerTemplateId?: string;
   version: number;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
   items: InvoiceItem[];
+};
+
+/** Which parts of a document print (server/src/formats.ts). */
+export type FormatOptions = {
+  references: 'all' | 'filled' | 'none';
+  consignee: boolean;
+  hsnSummary: boolean;
+  bankDetails: boolean;
+  balance: boolean;
+  declaration: boolean;
+  amountInWords: boolean;
+  signature: boolean;
+  discountColumn: boolean;
+  discountAmountColumn: boolean;
+  prices: boolean;
+  jurisdiction: boolean;
+};
+export type FormatDocument = 'invoice' | 'estimate' | 'challan';
+/** A named way for bills to print: chosen per bill or customer, with one default for each kind of document. */
+export type InvoiceFormat = {
+  id: string;
+  name: string;
+  document: FormatDocument;
+  layout: 'classic' | 'modern' | 'compact';
+  paperSize: 'A4' | 'A5' | 'thermal';
+  heading: string;
+  themeColor: string;
+  logo: string | null;
+  signature: string | null;
+  footer: string;
+  declaration: string;
+  terms: string;
+  options: FormatOptions;
+  isDefault: boolean;
+  builtIn: boolean;
+  uses: number;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
 };
 
 // ---------- Category-wise discounts ----------
