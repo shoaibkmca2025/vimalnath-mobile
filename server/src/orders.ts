@@ -144,9 +144,30 @@ export async function appOrders(sql: Sql, deviceId: number) {
   return phoneOrders(sql, deviceId);
 }
 
-const phoneOrders = (sql: Sql, deviceId: number) => sql`
+/**
+ * Each order's bill for the app's My Orders: its tax invoice once posted (the same one the admin keeps), an estimate the
+ * shop has sent, what is paid and still owed, and when it falls due (delivery, plus the credit period on credit).
+ */
+const phoneOrders = async (sql: Sql, deviceId: number) => {
+  const [credit] = await sql`select value from settings where key = 'creditDays'`;
+  const creditDays = /^\d{1,3}$/.test(credit?.value ?? '') ? Number(credit!.value) : 30;
+  return sql`
   select o.id::text as id, o.number, initcap(o.status) as status, o.client_order_id as "mobileOrderId", o.client_event_id as "mobileEventId", o.source,
     coalesce((select json_agg(json_build_object('status', initcap(e.status), 'at', e.at) order by e.at) from order_events e where e.order_id = o.id), '[]') as history,
+    case when o.status not in ('requested', 'declined') then json_strip_nulls(json_build_object(
+      'bill', coalesce(o.bill_amount, o.total)::float8,
+      'paid', (select coalesce(sum(p.amount), 0) from order_payments p where p.order_id = o.id)::float8,
+      'terms', o.payment_terms,
+      'deliveredAt', (select max(e.at) from order_events e where e.order_id = o.id and e.status = 'delivered'),
+      'due', case when o.status = 'delivered' then to_char(((select max(e.at) from order_events e where e.order_id = o.id and e.status = 'delivered') at time zone 'Asia/Kolkata')::date
+        + case when o.payment_terms = 'cash' then 0 else ${creditDays}::int end, 'YYYY-MM-DD') end,
+      'receivedConfirmedAt', o.received_confirmed_at,
+      'invoice', (select json_build_object('id', i.id::text, 'number', i.number, 'date', to_char(i.invoice_date, 'YYYY-MM-DD'), 'total', i.total::float8)
+        from sales_invoices i where i.order_id = o.id and i.status = 'posted' and i.return_id is null order by i.id desc limit 1),
+      'estimate', (select json_build_object('id', q.id::text, 'number', q.number, 'date', to_char(q.quote_date, 'YYYY-MM-DD'), 'total', q.total::float8,
+          'status', q.status, 'validUntil', to_char(q.valid_until, 'YYYY-MM-DD'))
+        from quotations q where q.order_id = o.id and q.kind = 'estimate' and q.status in ('sent', 'accepted', 'converted') order by q.id desc limit 1)
+    )) end as billing,
     case when o.source = 'admin' then json_strip_nulls(json_build_object(
       'createdAt', o.placed_at, 'customer', o.customer, 'phone', nullif(o.phone, ''), 'notes', nullif(o.notes, ''), 'total', o.total,
       'lines', (select json_agg(json_build_object('productId', l.product_id, 'code', l.code, 'name', l.name, 'option', l.option,
@@ -155,6 +176,21 @@ const phoneOrders = (sql: Sql, deviceId: number) => sql`
     )) end as details
   from orders o where o.device_id = ${deviceId}
   order by o.placed_at desc, o.id desc`;
+};
+
+/** The customer confirms in the app that a delivered order arrived; the office hears it once. */
+export async function confirmReceived(sql: Sql, deviceId: number, orderId: number) {
+  return sql.begin(async (tx) => {
+    const [order] = await tx`select id, number, customer, status, received_confirmed_at from orders where id = ${orderId} and device_id = ${deviceId} for update`;
+    if (!order) throw new HTTPException(404, { message: 'That order is not on this connection.' });
+    if (order.status !== 'delivered') throw new HTTPException(409, { message: 'You can confirm it once the shop has delivered it.' });
+    if (order.received_confirmed_at) return order.received_confirmed_at as string;
+    const [row] = await tx`update orders set received_confirmed_at = now() where id = ${orderId} returning received_confirmed_at`;
+    await tx`insert into activity_log ${tx({ by: 'App', area: 'orders', summary: `${order.customer} confirmed receiving order ${order.number}`, to_path: `/orders/${orderId}` })}`;
+    await notifyStaff(tx, 'order_received_confirmed', { customer: order.customer, number: order.number }, { entityType: 'order', entityId: orderId, data: { to: `/orders/${orderId}` } }, { roles: ['sales'] }, `order_received_confirmed:${orderId}`);
+    return row!.received_confirmed_at as string;
+  });
+}
 
 /** The customer's answer to an order the shop sent: confirming it passes it to the inventory team. */
 export async function respondToRequest(sql: Sql, deviceId: number, orderId: number, decision: 'confirm' | 'decline') {

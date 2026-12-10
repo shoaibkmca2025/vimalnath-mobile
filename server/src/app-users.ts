@@ -13,7 +13,8 @@ import { AppFeedback, saveFeedback } from './feedback.ts';
 import { customerPhoto } from './media.ts';
 import { InboxIds, isPushService, PreferencesInput, readInboxQuery, webPushKeys } from './notifications.ts';
 import { inbox, markRead, notifyStaff, preferencesOf, remove, savePreferences, unreadOf } from './notify.ts';
-import { AppOrder, appOrders, placeOrder, respondToRequest } from './orders.ts';
+import { accountMayOpen, estimateDocument, invoiceDocument } from './documents.ts';
+import { AppOrder, appOrders, confirmReceived, placeOrder, respondToRequest } from './orders.ts';
 import { countAttempt, dummyHash, hashPassword, MAX_ATTEMPTS, newToken, only, passwordMatches, sha256, type Env } from './staff.ts';
 import { accountStatement } from './statement.ts';
 import { appStock } from './stock.ts';
@@ -262,6 +263,19 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
     const id = parse(AppUserId, c.req.param('id'));
     await respondToRequest(sql, c.get('deviceId'), id, c.req.valid('json').decision);
     return c.json({ orders: await appOrders(sql, c.get('deviceId')) });
+  });
+
+  // The customer confirms a delivered order arrived.
+  app.post('/orders/:id/received', async (c) => c.json({ receivedConfirmedAt: await confirmReceived(sql, c.get('deviceId'), parse(AppUserId, c.req.param('id'))) }));
+
+  // A tax invoice or estimate of theirs as a page (the same one the admin keeps), which the app turns into a PDF to view,
+  // keep and share. Anything not theirs is "not found", never "forbidden", so ids can't be probed.
+  app.get('/documents/:kind/:id', async (c) => {
+    const kind = c.req.param('kind');
+    const id = parse(AppUserId, c.req.param('id'));
+    if ((kind !== 'invoice' && kind !== 'estimate') || !(await accountMayOpen(sql, c.get('deviceId'), kind, id))) throw new HTTPException(404, { message: 'That document isn’t available.' });
+    const document = kind === 'invoice' ? await invoiceDocument(sql, id) : await estimateDocument(sql, id);
+    return c.json(document);
   });
 
   app.post('/activity', jsonBody(ActivityEvent), async (c) => {
