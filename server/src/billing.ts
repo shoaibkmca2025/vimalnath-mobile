@@ -14,6 +14,8 @@ import {
   indiaDay,
   invoiceNumber,
   invoices,
+  linesOf,
+  orderBillInput,
   postInvoice,
   r2,
   saveDraft,
@@ -162,24 +164,6 @@ async function createBill(tx: TransactionSql, input: InvoiceDraftInput, by: stri
   return row!.id as number;
 }
 
-/** A bill's lines as a draft takes them, for duplicating one or converting a quotation. */
-const linesOf = (rows: Record<string, unknown>[]) =>
-  rows.map((line) => ({
-    productId: line.product_id as string,
-    option: line.option_label as string,
-    description: line.description as string,
-    detail: line.detail as string,
-    sku: line.sku as string,
-    hsn: line.hsn as string,
-    qty: Number(line.qty),
-    unit: line.unit as string,
-    rate: Number(line.rate),
-    discountPct: Number(line.discount_pct),
-    discountAmount: Number(line.discount_amount),
-    lineType: line.line_type as 'goods' | 'charge',
-    gstRate: Number(line.gst_rate),
-  }));
-
 // ---------- Quotations ----------
 
 const Quotation = InvoiceDraftSchema.extend({ validUntil: Day('valid-until date', true).nullable().default(null) });
@@ -195,6 +179,11 @@ export const quotations = (sql: Sql | TransactionSql, where = sql`true`) =>
       'billDiscountPct', q.bill_discount_pct::float8, 'taxable', q.taxable::float8, 'cgst', q.cgst::float8, 'sgst', q.sgst::float8,
       'igst', q.igst::float8, 'roundOff', q.round_off::float8, 'total', q.total::float8, 'notes', nullif(q.notes, ''),
       'invoiceId', q.invoice_id::text, 'invoiceNumber', (select i.number from sales_invoices i where i.id = q.invoice_id),
+      'invoiceStatus', (select i.status from sales_invoices i where i.id = q.invoice_id),
+      'kind', q.kind, 'orderId', q.order_id::text, 'orderNumber', (select o.number from orders o where o.id = q.order_id),
+      'orderStatus', (select o.status from orders o where o.id = q.order_id),
+      'details', q.details, 'templateId', q.template_id::text,
+      'customerTemplateId', (select c.invoice_template_id::text from customers c where c.id = coalesce((select merged_into from customers where id = q.customer_id), q.customer_id)),
       'version', q.version, 'createdBy', q.created_by, 'createdAt', q.created_at, 'updatedAt', q.updated_at,
       'items', (select json_agg(json_build_object('productId', l.product_id, 'option', l.option_label, 'description', l.description,
           'detail', l.detail, 'sku', l.sku, 'hsn', l.hsn, 'qty', l.qty::float8, 'unit', l.unit, 'rate', l.rate::float8,
@@ -250,7 +239,8 @@ async function saveQuotation(tx: TransactionSql, id: number, input: z.output<typ
       round_off: figures.roundOff,
       total: figures.total,
       notes: input.notes,
-    })}, version = version + 1, updated_at = now() where id = ${id}`;
+      ...(input.templateId !== undefined ? { template_id: input.templateId } : {}),
+    })}${input.details ? tx`, details = ${tx.json(input.details)}` : tx``}, version = version + 1, updated_at = now() where id = ${id}`;
   await tx`delete from quotation_items where quotation_id = ${id}`;
   await tx`
     insert into quotation_items ${tx(
