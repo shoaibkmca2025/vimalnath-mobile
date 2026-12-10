@@ -27,6 +27,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { InvoiceDocument, estimateOf } from '@/components/InvoiceDocument';
 import { SelectField, TextAreaField } from '@/components/Field';
 import { OrderPaymentCard } from '@/components/OrderPaymentCard';
+import { EstimateCard } from '@/components/EstimateCard';
 import { TaxInvoiceCard } from '@/components/TaxInvoiceCard';
 import { PageHeader } from '@/components/PageHeader';
 import { Thumb } from '@/components/Thumb';
@@ -216,6 +217,11 @@ export default function OrderDetailPage() {
               );
             })}
           </ol>
+        )}
+        {order.receivedConfirmedAt && (
+          <p className="card__body cell-sub row" style={{ gap: 6, margin: 0, paddingTop: 0 }}>
+            <CheckIcon size={14} weight="bold" aria-hidden /> The customer confirmed in the app that it arrived, {formatDateTime(order.receivedConfirmedAt)}.
+          </p>
         )}
       </Card>
 
@@ -414,6 +420,8 @@ export default function OrderDetailPage() {
           </Card>
 
           <OrderPaymentCard order={order} />
+
+          {(handlesMoney(readSession()?.role) || movesOrders(readSession()?.role)) && <EstimateCard order={order} />}
 
           {handlesMoney(readSession()?.role) && <TaxInvoiceCard order={order} />}
 

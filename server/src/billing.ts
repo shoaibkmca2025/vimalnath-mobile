@@ -657,7 +657,26 @@ export function billingRoutes(sql: Sql) {
 
   // ---------- Quotations ----------
 
-  routes.get('/quotations', async (c) => c.json(await quotations(sql)));
+  // Every quotation and estimate; ?orderId= for one order's estimates.
+  routes.get('/quotations', async (c) => {
+    const orderId = c.req.query('orderId');
+    return c.json(await quotations(sql, orderId ? sql`q.order_id = ${parse(Id, orderId)}` : sql`true`));
+  });
+
+  // The format a quotation or estimate prints in (an estimate format); null: the customer's, else the default.
+  routes.post('/quotations/:id/format', makers, jsonBody(z.object({ templateId: Id.nullable() })), async (c) => {
+    const id = parse(Id, c.req.param('id'));
+    const { templateId } = c.req.valid('json');
+    await sql.begin(async (tx) => {
+      const [row] = await tx`select number from quotations where id = ${id} for update`;
+      if (!row) throw new HTTPException(404, { message: 'That quotation does not exist.' });
+      const [format] = templateId ? await tx`select name, document from invoice_templates where id = ${templateId}` : [];
+      if (templateId && !format) throw new HTTPException(400, { message: 'That billing format has been deleted.', cause: { field: 'templateId' } });
+      if (format && format.document !== 'estimate') throw new HTTPException(400, { message: `${format.name} isn’t an estimate format.`, cause: { field: 'templateId' } });
+      await tx`update quotations set template_id = ${templateId}, updated_at = now() where id = ${id}`;
+    });
+    return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) });
+  });
 
   routes.post('/quotations', makers, jsonBody(Quotation), async (c) => {
     const input = c.req.valid('json');

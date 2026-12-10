@@ -1,4 +1,4 @@
-import { CheckCircleIcon, CopyIcon, PercentIcon, PrinterIcon, ReceiptIcon, TrashIcon, WarningCircleIcon, XCircleIcon } from '@phosphor-icons/react';
+import { ChatCircleTextIcon, CheckCircleIcon, CopyIcon, FilePdfIcon, PercentIcon, PrinterIcon, ReceiptIcon, TrashIcon, WarningCircleIcon, XCircleIcon } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
 
@@ -8,17 +8,22 @@ import { Card, CardHeader } from '@/components/Card';
 import { ConfirmDialog } from '@/components/Dialog';
 import { Drawer } from '@/components/Drawer';
 import { EmptyState } from '@/components/EmptyState';
+import { CHALLAN, FormatPicker } from '@/components/FormatPicker';
 import { InvoiceDocument, Pair } from '@/components/InvoiceDocument';
 import { SelectField, TextAreaField, TextField } from '@/components/Field';
 import { PageHeader } from '@/components/PageHeader';
 import { useToast } from '@/components/useToast';
-import { INVOICE_STATUS, computeInvoice, invoiceAmount, invoiceTaxRows, printUnit } from '@/data/gst';
+import { pageRule } from '@/data/billing';
+import { optionsOf, pickFormat } from '@/data/formats';
+import { INVOICE_STATUS, computeInvoice, invoiceAmount, invoiceDay, invoiceTaxRows, printUnit } from '@/data/gst';
 import { GSTIN, GST_STATES, STATES, codeOfState, stateOfGstin } from '@/data/india';
+import { whatsappLink } from '@/data/orders';
 import { localDay } from '@/data/payments';
 import { formatMoney, parseMoney, r2 } from '@/data/purchases';
 import { GST_RATES } from '@/data/stock';
 import type { GstSettings, InvoiceDetails, SalesInvoice } from '@/data/types';
 import { useData } from '@/data/useData';
+import { useFormats } from '@/hooks/useFormats';
 import { useGst } from '@/hooks/useGst';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
@@ -516,10 +521,48 @@ function DraftEditor({ invoice, settings, onSaved }: { invoice: SalesInvoice; se
 function PostedInvoice({ invoice, settings, onSaved }: { invoice: SalesInvoice; settings: GstSettings; onSaved: (fresh?: SalesInvoice[]) => void }) {
   const toast = useToast();
   const { db } = useData();
+  const { formats } = useFormats();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<string | null>(null);
+  const [savingFormat, setSavingFormat] = useState(false);
   const cancelled = invoice.status === 'cancelled';
+  // The format it prints in (its own, its customer's, else the default); the picker may show another, or its challan.
+  const saved = pickFormat(formats, 'invoice', invoice.templateId, invoice.customerTemplateId);
+  const challan = view === CHALLAN;
+  const format = challan ? pickFormat(formats, 'challan') : ((formats ?? []).find((one) => one.id === view && one.document === 'invoice') ?? saved);
+  const shown = format ? { ...settings, declaration: format.declaration || settings.declaration, terms: format.terms || settings.terms } : settings;
+  const look = format ? { heading: challan && format.document !== 'challan' ? '' : format.heading, footer: format.footer, logo: format.logo, signature: optionsOf(format).signature ? format.signature : null } : undefined;
+  const paper = format?.paperSize === 'A5' ? 'A5' : 'A4';
+  const balance = Math.max(0, r2(invoice.total - (invoice.paid ?? 0)));
+
+  const saveFormat = async (templateId: string) => {
+    setSavingFormat(true);
+    try {
+      const answer = await api<{ invoices: SalesInvoice[] }>(`/billing/invoices/${invoice.id}/format`, 'POST', { templateId: Number(templateId) });
+      onSaved(answer.invoices);
+      setView(null);
+      toast({ message: 'This invoice now prints in that format.' });
+    } catch (problem) {
+      toast({ tone: 'error', message: problem instanceof Error ? problem.message : 'Couldn’t change the format.' });
+    } finally {
+      setSavingFormat(false);
+    }
+  };
+  // A summary on WhatsApp: the number, amount and what's still owed, with the shop's bank details.
+  const share = () => {
+    const lines = [
+      `Dear ${invoice.customerName},`,
+      `Tax invoice ${invoice.number} dated ${invoiceDay(invoice.invoiceDate)} for order ${invoice.orderNumber}: ${formatMoney(invoice.total)}.`,
+      balance > 0 ? `Balance due ${formatMoney(balance)}.` : 'Paid in full. Thank you!',
+      balance > 0 && settings.bankAccount ? `Bank: ${[settings.bankName, settings.bankAccount, settings.bankBranchIfsc].filter(Boolean).join(', ')}` : '',
+      'The invoice is in the Vimalnath app under My Orders.',
+      settings.tradeName || settings.legalName,
+    ].filter(Boolean);
+    const phone = invoice.details?.buyerPhone || invoice.customerPhone;
+    window.open(`${phone ? whatsappLink(phone) : 'https://wa.me/'}?text=${encodeURIComponent(lines.join('\n'))}`, '_blank', 'noopener');
+  };
 
   const cancel = async () => {
     if (!reason.trim()) return;
@@ -545,7 +588,14 @@ function PostedInvoice({ invoice, settings, onSaved }: { invoice: SalesInvoice; 
         description={
           <>
             <Badge tone={INVOICE_STATUS[invoice.status].tone}>{INVOICE_STATUS[invoice.status].label}</Badge> · order <Link to={`/orders/${invoice.orderId}`}>{invoice.orderNumber}</Link>
+            {invoice.quotationId && (
+              <>
+                {' · from estimate '}
+                <Link to={`/billing/quotations/${invoice.quotationId}`}>{invoice.quotationNumber}</Link>
+              </>
+            )}
             {invoice.postedAt && ` · posted ${formatDateTime(invoice.postedAt)} by ${invoice.postedBy}`}
+            {invoice.receivedConfirmedAt && ` · customer confirmed receipt ${formatDateTime(invoice.receivedConfirmedAt)}`}
           </>
         }
         actions={
@@ -553,6 +603,14 @@ function PostedInvoice({ invoice, settings, onSaved }: { invoice: SalesInvoice; 
             <Button icon={PrinterIcon} onClick={() => window.print()} className="no-print">
               Print
             </Button>
+            <Button icon={FilePdfIcon} onClick={() => window.print()} title="Choose Save as PDF in the print window" className="no-print">
+              PDF
+            </Button>
+            {!cancelled && (
+              <Button icon={ChatCircleTextIcon} onClick={share} className="no-print">
+                WhatsApp
+              </Button>
+            )}
             {!cancelled && (
               <Button variant="danger-plain" icon={XCircleIcon} onClick={() => setCancelling(true)} className="no-print">
                 Cancel Invoice
@@ -570,7 +628,13 @@ function PostedInvoice({ invoice, settings, onSaved }: { invoice: SalesInvoice; 
         </p>
       )}
 
-      <InvoiceDocument invoice={invoice} settings={settings} company={db.settings} />
+      <style>{pageRule(paper)}</style>
+      <div className="no-print" style={{ marginBottom: 'var(--space-4)' }}>
+        <FormatPicker formats={formats} document="invoice" saved={saved} customer={invoice.customerTemplateId} value={view ?? saved?.id ?? ''} onChange={setView} challan saving={savingFormat} onSave={(id) => void saveFormat(id)} />
+      </div>
+      <div className={`bill-paper bill-paper--${paper}`}>
+        <InvoiceDocument invoice={invoice} settings={shown} company={db.settings} look={look} options={format ? optionsOf(format) : undefined} challan={challan} />
+      </div>
 
       <Drawer
         open={cancelling}

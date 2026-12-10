@@ -42,6 +42,7 @@ export const router = createBrowserRouter([
           { path: 'billing/discounts', lazy: page(() => import('@/pages/DiscountsPage')) },
           { path: 'billing/discount-report', lazy: page(() => import('@/pages/DiscountReportPage')) },
           { path: 'billing/settings', lazy: page(() => import('@/pages/InvoiceSettingsPage')) },
+          { path: 'billing/formats', lazy: page(() => import('@/pages/BillingFormatsPage')) },
           { path: 'billing/:id', lazy: page(() => import('@/pages/BillPage')) },
           { path: 'billing/:id/edit', lazy: page(() => import('@/pages/BillEditorPage')) },
           { path: 'gst', lazy: page(() => import('@/pages/GstDashboardPage')) },

@@ -3,6 +3,7 @@ import {
   BooksIcon,
   ArrowUUpLeftIcon,
   CashRegisterIcon,
+  SwatchesIcon,
   FilePlusIcon,
   NotePencilIcon,
   PercentIcon,
@@ -144,10 +145,11 @@ export function AppShell() {
     items: [
       { to: '/billing', label: 'Billing', icon: CashRegisterIcon, end: true },
       ...(makesBills ? [{ to: '/billing/new', label: 'New Bill', icon: FilePlusIcon }] : []),
-      { to: '/billing/quotations', label: 'Quotations', icon: NotePencilIcon },
+      { to: '/billing/quotations', label: 'Quotations & Estimates', icon: NotePencilIcon },
       { to: '/billing/approvals', label: 'Discount Approvals', icon: SealPercentIcon, count: pendingApprovals, alert: true, alertLabel: 'waiting for approval' },
       { to: '/billing/discounts', label: 'Discount Management', icon: PercentIcon },
       { to: '/billing/discount-report', label: 'Discount Report', icon: ChartBarIcon },
+      { to: '/billing/formats', label: 'Billing Formats', icon: SwatchesIcon },
       ...(session?.role === 'owner' ? [{ to: '/billing/settings', label: 'Invoice Settings', icon: SlidersHorizontalIcon }] : []),
     ] as NavItem[],
   };
@@ -318,7 +320,7 @@ export function AppShell() {
       ? // The Accountant's pages; anything else typed in or linked to goes to the dashboard.
         location.pathname === '/' ||
         (under(['/orders', '/customers', '/payments', '/purchases', '/suppliers', '/supplier-returns', '/expenses', '/reports', '/gst', '/returns', '/billing', '/inbox', '/activity', '/settings']) &&
-          !under(['/gst/settings', '/returns/settings', '/returns/new', '/billing/new', '/billing/settings']) &&
+          !under(['/gst/settings', '/returns/settings', '/returns/new', '/billing/new', '/billing/settings', '/billing/formats']) &&
           !/^\/billing\/(quotations\/)?[^/]+\/edit$/.test(location.pathname))
       : // The books are the Owner's and the Accountant's; bills, the Owner's and Sales'.
         (money || !under(['/gst', '/purchases', '/suppliers', '/supplier-returns', '/expenses', '/reports'])) && (bills || !under(['/billing']));

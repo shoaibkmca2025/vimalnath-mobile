@@ -120,6 +120,8 @@ export type Order = {
   source?: 'app' | 'admin';
   /** For an order sent from the admin: when the customer's app first received it. */
   customerSeenAt?: string;
+  /** When the customer confirmed in the app that the delivered order arrived. */
+  receivedConfirmedAt?: string;
   /** The inventory team's note (stock, transport, LR number). Seen by all staff, never by the customer. */
   inventoryNote?: { text: string; at: string; by: string };
   /** The App Users entry whose phone sent it: the person, their shop and its details as they are now. */

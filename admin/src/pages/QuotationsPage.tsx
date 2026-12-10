@@ -27,6 +27,7 @@ export default function QuotationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<QuotationStatus | ''>('');
+  const [kind, setKind] = useState<Quotation['kind'] | ''>('');
   useEffect(() => {
     let active = true;
     api<Quotation[]>('/billing/quotations').then(
@@ -41,7 +42,9 @@ export default function QuotationsPage() {
   const needle = query.trim().toLowerCase();
   const rows = all.filter(
     (quote) =>
-      (!needle || [quote.number, quote.customerName, quote.customerPhone ?? '', quote.customerGstin ?? ''].some((text) => text.toLowerCase().includes(needle))) && (!status || quotationState(quote, today) === status),
+      (!needle || [quote.number, quote.customerName, quote.customerPhone ?? '', quote.customerGstin ?? '', quote.orderNumber ?? ''].some((text) => text.toLowerCase().includes(needle))) &&
+      (!status || quotationState(quote, today) === status) &&
+      (!kind || quote.kind === kind),
   );
   const open = all.filter((quote) => ['draft', 'sent', 'accepted'].includes(quotationState(quote, today)));
   const converted = all.filter((quote) => quote.status === 'converted');
@@ -50,7 +53,7 @@ export default function QuotationsPage() {
   const columns: Column<Quotation>[] = [
     {
       key: 'number',
-      header: 'Quotation',
+      header: 'Number',
       sortValue: (quote) => `${quote.quoteDate} ${quote.number}`,
       cell: (quote) => (
         <>
@@ -58,7 +61,7 @@ export default function QuotationsPage() {
             {quote.number}
           </Link>
           <div className="cell-sub">
-            {dayLabel(quote.quoteDate)}
+            {quote.kind === 'estimate' ? 'Estimate' : 'Quotation'} · {dayLabel(quote.quoteDate)}
             {quote.validUntil && ` · valid until ${dayLabel(quote.validUntil)}`}
           </div>
         </>
@@ -71,7 +74,15 @@ export default function QuotationsPage() {
       cell: (quote) => (
         <>
           {quote.customerName}
-          <div className="cell-sub">{quote.customerPhone ?? quote.customerGstin ?? ''}</div>
+          <div className="cell-sub">
+            {quote.kind === 'estimate' && quote.orderId ? (
+              <>
+                Order <Link to={`/orders/${quote.orderId}`}>{quote.orderNumber}</Link>
+              </>
+            ) : (
+              (quote.customerPhone ?? quote.customerGstin ?? '')
+            )}
+          </div>
         </>
       ),
     },
@@ -85,10 +96,10 @@ export default function QuotationsPage() {
         const state = quotationState(quote, today);
         return (
           <>
-            <Badge tone={QUOTATION_STATUS[state].tone}>{QUOTATION_STATUS[state].label}</Badge>
+            <Badge tone={QUOTATION_STATUS[state].tone}>{quote.kind === 'estimate' && state === 'accepted' ? 'Approved' : QUOTATION_STATUS[state].label}</Badge>
             {quote.invoiceId && (
               <div className="cell-sub">
-                <Link to={`/billing/${quote.invoiceId}`}>{quote.invoiceNumber ?? 'Draft bill'}</Link>
+                <Link to={quote.kind === 'estimate' ? `/gst/invoices/${quote.invoiceId}` : `/billing/${quote.invoiceId}`}>{quote.invoiceNumber ?? (quote.kind === 'estimate' ? 'Draft invoice' : 'Draft bill')}</Link>
               </div>
             )}
           </>
@@ -100,9 +111,9 @@ export default function QuotationsPage() {
   return (
     <>
       <PageHeader
-        title="Quotations"
+        title="Quotations & Estimates"
         crumbs={[{ label: 'Billing', to: '/billing' }]}
-        description="Priced offers in their own series (QTN). When the customer agrees, convert one into a bill with the same lines; stock moves only when the bill is finalized."
+        description="Quotations (QTN) are priced offers that become counter bills. Estimates (EST) price an app order: made from the order, sent to the customer’s app, approved, and turned into the order’s tax invoice when it is delivered. Neither is a tax invoice."
         actions={
           (role === 'owner' || role === 'sales') && (
             <ButtonLink to="/billing/quotations/new" variant="primary" icon={PlusIcon}>
@@ -121,25 +132,36 @@ export default function QuotationsPage() {
         <div className="stack-lg">
           <div className="stats">
             <Stat label="Open" icon={HourglassIcon} value={formatNumber(open.length)} foot={formatMoney(r2(open.reduce((sum, quote) => sum + quote.total, 0)))} />
-            <Stat label="Converted to bills" icon={ReceiptIcon} value={formatNumber(converted.length)} foot={formatMoney(r2(converted.reduce((sum, quote) => sum + quote.total, 0)))} />
+            <Stat label="Converted to invoices" icon={ReceiptIcon} value={formatNumber(converted.length)} foot={formatMoney(r2(converted.reduce((sum, quote) => sum + quote.total, 0)))} />
             <Stat label="Conversion rate" icon={CheckCircleIcon} value={decided.length ? `${Math.round((converted.length / decided.length) * 100)}%` : '—'} foot={`of ${plural(decided.length, 'decided quotation')}`} />
             <Stat label="All quotations" icon={FileTextIcon} value={formatNumber(all.length)} foot="This and earlier years" />
           </div>
           <div>
             <div className="toolbar" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <SearchInput label="Search quotations" placeholder="Number, customer, phone or GSTIN" value={query} onChange={setQuery} />
+              <SearchInput label="Search quotations and estimates" placeholder="Number, customer, order, phone or GSTIN" value={query} onChange={setQuery} />
+              <SelectField
+                label="Type"
+                value={kind}
+                onChange={(event) => setKind(event.target.value as Quotation['kind'] | '')}
+                options={[
+                  { value: '', label: 'All' },
+                  { value: 'quotation', label: 'Quotations' },
+                  { value: 'estimate', label: 'Order estimates' },
+                ]}
+              />
               <SelectField
                 label="Status"
                 value={status}
                 onChange={(event) => setStatus(event.target.value as QuotationStatus | '')}
                 options={[{ value: '', label: 'Any' }, ...(Object.keys(QUOTATION_STATUS) as QuotationStatus[]).map((value) => ({ value, label: QUOTATION_STATUS[value].label }))]}
               />
-              {(needle || status) && (
+              {(needle || status || kind) && (
                 <Button
                   variant="plain"
                   onClick={() => {
                     setQuery('');
                     setStatus('');
+                    setKind('');
                   }}
                 >
                   Clear filters
@@ -154,7 +176,7 @@ export default function QuotationsPage() {
                 getRowId={(quote) => quote.id}
                 onRowClick={(quote) => navigate(`/billing/quotations/${quote.id}`)}
                 initialSort={{ key: 'number', direction: 'desc' }}
-                resetKey={`${needle}|${status}`}
+                resetKey={`${needle}|${status}|${kind}`}
                 empty={
                   <EmptyState icon={NotePencilIcon} title={needle || status ? 'No quotations match' : 'No quotations yet'}>
                     {needle || status ? 'Clear a filter to see more.' : 'Make one with New Quotation: the same editor as a bill.'}
