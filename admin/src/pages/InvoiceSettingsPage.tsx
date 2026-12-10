@@ -1,21 +1,22 @@
-import { PlusIcon, ReceiptIcon, TrashIcon } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { PlusIcon, ReceiptIcon, SwatchesIcon, TrashIcon } from '@phosphor-icons/react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { BillDocument } from '@/components/BillDocument';
-import { Button, IconButton } from '@/components/Button';
+import { FitPreview, sampleBill } from '@/components/BillPreview';
+import { Button, ButtonLink, IconButton } from '@/components/Button';
 import { Card, CardHeader } from '@/components/Card';
 import { EmptyState } from '@/components/EmptyState';
-import { Segmented, Switch, TextAreaField, TextField } from '@/components/Field';
-import { ImagePicker } from '@/components/ImagePicker';
+import { Switch, TextAreaField, TextField } from '@/components/Field';
 import { PageHeader } from '@/components/PageHeader';
 import { useToast } from '@/components/useToast';
-import { computeInvoice, setUnitPrints } from '@/data/gst';
-import { localDay } from '@/data/payments';
+import { pickFormat } from '@/data/formats';
+import { setUnitPrints } from '@/data/gst';
 import { readSession } from '@/data/session';
-import type { BillingSettings, BillingSetup, MeasurementUnit, SalesInvoice } from '@/data/types';
+import type { BillingSettings, BillingSetup, MeasurementUnit } from '@/data/types';
 import { useData } from '@/data/useData';
 import { useBilling } from '@/hooks/useBilling';
+import { useFormats } from '@/hooks/useFormats';
 import { ApiError, api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 
@@ -45,44 +46,6 @@ const KEYS = [
   'allowNegativeStock',
 ] as const satisfies readonly (keyof Editable)[];
 const draftOf = (settings: BillingSettings): Draft => ({ ...(Object.fromEntries(KEYS.map((key) => [key, settings[key]])) as Omit<Draft, 'dueDays' | 'quotationDays'>), dueDays: String(settings.dueDays), quotationDays: String(settings.quotationDays) });
-const THEMES = ['#1d4ed8', '#0f766e', '#7c3aed', '#b45309', '#be123c', '#111827'];
-
-/** A sample bill to preview the design with, in the shop's own units and rates. */
-function sample(settings: BillingSettings): SalesInvoice {
-  const figures = computeInvoice(
-    [
-      { productId: '', option: '', description: 'SS Door Handle 8"', detail: 'Matt finish', sku: 'DH-08', hsn: '83024110', qty: 12, unit: 'pcs', rate: 450, discountPct: 10, discountAmount: 0, gstRate: 18, lineType: 'goods' as const, categoryLabel: 'Door Handles' },
-      { productId: '', option: '', description: 'Aluminium Section 3"', detail: 'Powder coated', sku: 'AL-3', hsn: '76042910', qty: 36, unit: 'feet', rate: 85, discountPct: 0, discountAmount: 0, gstRate: 18, lineType: 'goods' as const },
-      { productId: '', option: '', description: 'Transportation charges', detail: '', sku: '', hsn: '996511', qty: 1, unit: 'pcs', rate: 300, discountPct: 0, discountAmount: 0, gstRate: 18, lineType: 'charge' as const },
-    ],
-    false,
-    { billDiscount: 200 },
-  );
-  return {
-    id: 'sample',
-    number: `${settings.invoicePrefix ? `${settings.invoicePrefix}-` : ''}26-27-412`,
-    invoiceDate: localDay(),
-    status: 'posted',
-    source: 'counter',
-    customerName: 'Sample Customer',
-    customerPhone: '98220 00000',
-    billingAddress: 'College Road, Nashik',
-    placeOfSupply: 'Maharashtra',
-    posCode: '27',
-    interstate: false,
-    billDiscount: figures.billDiscount,
-    taxable: figures.taxable,
-    cgst: figures.cgst,
-    sgst: figures.sgst,
-    igst: figures.igst,
-    roundOff: figures.roundOff,
-    total: figures.total,
-    paid: 5000,
-    items: figures.lines,
-    createdBy: '',
-    createdAt: new Date().toISOString(),
-  };
-}
 
 /** Invoice Settings: how bills look (design, paper, colour, logo, signature) and how billing behaves. */
 export default function InvoiceSettingsPage() {
@@ -124,7 +87,9 @@ function SettingsForm({ setup, onSaved }: { setup: BillingSetup; onSaved: (setup
   const dueDays = /^\d{1,3}$/.test(draft.dueDays.trim()) ? Number(draft.dueDays) : NaN;
   const quotationDays = /^\d{1,3}$/.test(draft.quotationDays.trim()) ? Number(draft.quotationDays) : NaN;
   const previewSettings: BillingSettings = { ...saved, ...draft, dueDays: dueDays || 0, quotationDays: quotationDays || 15 };
-  const example = useMemo(() => sample(saved), [saved]);
+  const example = useMemo(() => sampleBill(saved), [saved]);
+  const { formats } = useFormats();
+  const format = pickFormat(formats, 'invoice');
 
   const save = async () => {
     if (Number.isNaN(dueDays) || dueDays > 365) return setFailure(new ApiError('Enter 0 to 365 days.', 'dueDays'));
@@ -164,62 +129,16 @@ function SettingsForm({ setup, onSaved }: { setup: BillingSetup; onSaved: (setup
       <div className="settings-split">
         <div className="stack-lg">
           <Card aria-labelledby="design-title">
-            <CardHeader id="design-title" title="Design" description="The preview shows a sample bill as it will print." />
-            <div className="card__body stack">
-              <div className="field">
-                <span className="field__label">Template</span>
-                <Segmented<BillingSettings['template']>
-                  label="Template"
-                  value={draft.template}
-                  onChange={(value) => set('template', value)}
-                  options={[
-                    { value: 'classic', label: 'Classic (Tally)' },
-                    { value: 'modern', label: 'Modern' },
-                    { value: 'compact', label: 'Compact' },
-                  ]}
-                />
-              </div>
-              <div className="field">
-                <span className="field__label">Paper</span>
-                <Segmented<BillingSettings['paperSize']>
-                  label="Paper"
-                  value={draft.paperSize}
-                  onChange={(value) => set('paperSize', value)}
-                  options={[
-                    { value: 'A4', label: 'A4' },
-                    { value: 'A5', label: 'A5' },
-                    { value: 'thermal', label: 'Thermal 80 mm' },
-                  ]}
-                />
-                <p className="field__hint">Thermal prints a till-roll receipt whatever the template.</p>
-              </div>
-              <div className="field">
-                <span className="field__label" id="theme-label">
-                  Colour
-                </span>
-                <div className="row" role="radiogroup" aria-labelledby="theme-label" style={{ gap: 8 }}>
-                  {THEMES.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      role="radio"
-                      aria-checked={draft.themeColor.toLowerCase() === color}
-                      aria-label={color}
-                      className="swatch"
-                      style={{ background: color }}
-                      onClick={() => set('themeColor', color)}
-                    />
-                  ))}
-                  <input className="swatch swatch--custom" type="color" aria-label="Another colour" value={draft.themeColor} onChange={(event) => set('themeColor', event.target.value)} />
-                </div>
-                <p className="field__hint">Used by the Modern and Compact templates.</p>
-              </div>
-              <TextField label="Heading" value={draft.heading} onChange={(event) => set('heading', event.target.value.toUpperCase())} maxLength={40} placeholder="TAX INVOICE" hint="Empty prints TAX INVOICE (BILL OF SUPPLY for a composition dealer)." />
-              <div className="form-grid">
-                <ImagePicker label="Logo" value={draft.logo} onChange={(image) => set('logo', image)} hint="Empty uses the app’s logo." />
-                <ImagePicker label="Signature" value={draft.signature} onChange={(image) => set('signature', image)} shape="wide" hint="A photo of the signature on white, printed above Authorised Signatory." />
-              </div>
-              <TextAreaField label="Footer" value={draft.footer} onChange={(event) => set('footer', event.target.value)} rows={2} maxLength={300} placeholder="e.g. Thank you for your business!" />
+            <CardHeader
+              id="design-title"
+              title="How bills look"
+              description="Design, paper, heading, colour, logo, signature, footer and the parts each bill shows are set in Billing Formats: the shop keeps several (its Tally layout, a retail bill, an estimate, a delivery challan) and picks one per bill or customer."
+            />
+            <div className="card__body row" style={{ gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+              <ButtonLink to="/billing/formats" icon={SwatchesIcon}>
+                Billing Formats
+              </ButtonLink>
+              <span className="cell-sub">The preview shows the default tax invoice format with these business details.</span>
             </div>
           </Card>
 
@@ -272,34 +191,11 @@ function SettingsForm({ setup, onSaved }: { setup: BillingSetup; onSaved: (setup
             </Button>
           </div>
         </div>
-        <FitPreview width={previewSettings.paperSize === 'thermal' ? 320 : previewSettings.paperSize === 'A5' ? 760 : 1000}>
-          <BillDocument invoice={example} settings={previewSettings} company={db.settings} />
+        <FitPreview width={format?.paperSize === 'thermal' ? 320 : format?.paperSize === 'A5' ? 760 : 1000}>
+          <BillDocument invoice={example} settings={previewSettings} company={db.settings} format={format} />
         </FitPreview>
       </div>
     </form>
-  );
-}
-
-/** The sample bill scaled down to the pane's width, as a page is in a print preview: the whole design at a glance. */
-function FitPreview({ width, children }: { width: number; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const pane = ref.current;
-    if (!pane) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const room = entry!.contentRect.width;
-      setScale(Math.min(1, Math.max(0.3, room / width)));
-    });
-    observer.observe(pane);
-    return () => observer.disconnect();
-  }, [width]);
-  return (
-    <div ref={ref} className="settings-split__preview" aria-label="Preview">
-      <div className="settings-split__page" style={{ width, zoom: scale }}>
-        {children}
-      </div>
-    </div>
   );
 }
 

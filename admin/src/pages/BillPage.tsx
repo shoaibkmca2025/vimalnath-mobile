@@ -18,12 +18,13 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router';
 
 import { Badge } from '@/components/Badge';
 import { BillDocument } from '@/components/BillDocument';
+import { CHALLAN, FormatPicker } from '@/components/FormatPicker';
 import { Button, ButtonLink } from '@/components/Button';
 import { Card, CardHeader } from '@/components/Card';
 import { ConfirmDialog } from '@/components/Dialog';
 import { Drawer } from '@/components/Drawer';
 import { EmptyState } from '@/components/EmptyState';
-import { Segmented, SelectField, TextField } from '@/components/Field';
+import { SelectField, TextField } from '@/components/Field';
 import { PageHeader } from '@/components/PageHeader';
 import { useToast } from '@/components/useToast';
 import { BILL_METHODS, DISCOUNT_TYPE, PAY_STATUS, balanceOf, discountsOf, pageRule } from '@/data/billing';
@@ -32,10 +33,12 @@ import { whatsappLink } from '@/data/orders';
 import { localDay } from '@/data/payments';
 import { formatMoney, parseMoney, r2 } from '@/data/purchases';
 import { readSession } from '@/data/session';
+import { pickFormat } from '@/data/formats';
 import { MOVE_LABEL } from '@/data/stock';
-import type { BillDetail, BillPaymentMethod, BillingSettings, SalesInvoice } from '@/data/types';
+import type { BillDetail, BillPaymentMethod, SalesInvoice } from '@/data/types';
 import { useData } from '@/data/useData';
 import { useBilling } from '@/hooks/useBilling';
+import { useFormats } from '@/hooks/useFormats';
 import { ApiError, api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 
@@ -51,7 +54,6 @@ const EVENT_LABEL: Record<BillDetail['events'][number]['kind'], string> = {
   converted: 'Made from a quotation',
   credit_note: 'Credit note',
 };
-const TEMPLATE_LABEL: Record<BillingSettings['template'] | 'thermal', string> = { classic: 'Classic', modern: 'Modern', compact: 'Compact', thermal: 'Thermal' };
 
 /** One bill: the document as it prints, and everything done to it (payments, history, stock). */
 export default function BillPage() {
@@ -66,7 +68,8 @@ export default function BillPage() {
   const { setup, error: setupError } = useBilling({ invoices: false });
   const [detail, setDetail] = useState<BillDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<BillingSettings['template'] | 'thermal' | null>(null);
+  const { formats } = useFormats();
+  const [view, setView] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'finalize' | 'delete' | 'reopen' | 'cancel' | 'pay' | { void: string } | null>(null);
 
@@ -91,11 +94,11 @@ export default function BillPage() {
   useEffect(() => {
     if (!invoice) return;
     const before = document.title;
-    document.title = invoice.number ?? 'Draft bill';
+    document.title = `${view === CHALLAN ? 'Delivery Challan ' : ''}${invoice.number ?? 'Draft bill'}`;
     return () => {
       document.title = before;
     };
-  }, [invoice]);
+  }, [invoice, view]);
 
   if (detail && detail.invoice.source !== 'counter') return <Navigate to={`/gst/invoices/${detail.invoice.id}`} replace />;
   if (!detail || !setup || !invoice)
@@ -115,8 +118,11 @@ export default function BillPage() {
   const pending = invoice.items.filter((item) => item.discountStatus === 'pending').length;
   const rejected = invoice.items.filter((item) => item.discountStatus === 'rejected').length;
   const activePayments = detail.payments.filter((payment) => !payment.voidedAt);
-  const paper = view === 'thermal' ? 'thermal' : view ? (settings.paperSize === 'thermal' ? 'A4' : settings.paperSize) : settings.paperSize;
-  const template = view && view !== 'thermal' ? view : settings.template;
+  // The bill's own format (its choice, its customer's, else the default); the picker may show another, or the challan.
+  const saved = pickFormat(formats, 'invoice', invoice.templateId, invoice.customerTemplateId);
+  const challan = view === CHALLAN;
+  const shown = challan ? pickFormat(formats, 'challan') : ((formats ?? []).find((format) => format.id === view && format.document === 'invoice') ?? saved);
+  const paper = challan ? (shown?.paperSize === 'A5' ? 'A5' : 'A4') : (shown?.paperSize ?? settings.paperSize);
   const productName = (productId: string, option: string) => {
     const product = db.products.find((one) => one.id === productId);
     return product ? `${product.code || product.name}${option ? ` · ${option}` : ''}` : productId;
@@ -281,20 +287,20 @@ export default function BillPage() {
             </span>
           </p>
         )}
-        <div className="row" style={{ justifyContent: 'space-between', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <Segmented<BillingSettings['template'] | 'thermal'>
-            label="Layout"
-            value={view ?? (settings.paperSize === 'thermal' ? 'thermal' : settings.template)}
-            onChange={setView}
-            options={(['classic', 'modern', 'compact', 'thermal'] as const).map((value) => ({ value, label: TEMPLATE_LABEL[value] }))}
-          />
-          <span className="cell-sub">
-            Prints on {paper === 'thermal' ? '80 mm thermal roll' : paper}. {owner && <Link to="/billing/settings">Invoice Settings</Link>}
-          </span>
-        </div>
+        <FormatPicker
+          formats={formats}
+          document="invoice"
+          saved={saved}
+          customer={invoice.customerTemplateId}
+          value={view ?? saved?.id ?? ''}
+          onChange={setView}
+          challan
+          saving={busy === 'format'}
+          onSave={(templateId) => act('format', () => api(`/billing/invoices/${invoice.id}/format`, 'POST', { templateId: Number(templateId) }), 'This bill now prints in that format.')}
+        />
       </div>
 
-      <BillDocument invoice={invoice} settings={settings} company={db.settings} template={template} paper={paper} />
+      <BillDocument invoice={invoice} settings={settings} company={db.settings} format={shown} challan={challan} />
 
       <div className="grid-2 no-print" style={{ marginTop: 'var(--space-5)' }}>
         <Card aria-labelledby="payments-title">
