@@ -318,7 +318,8 @@ test('order to tax invoice: estimate with discounts and delivery charge, sent an
   await ok(owner, '/v1/admin/orders/payments', { payments: [{ orderId: order.id, amount: 2000, method: 'upi', paidOn: today }] });
   let billing = (await appOrders(auth)).find((one) => one.number === order.number)!.billing!;
   assert.deepEqual([billing.bill, billing.paid], [5015, 2000]);
-  assert.equal(billing.due, today);
+  // On credit: due the credit period (30 days) after delivery.
+  assert.equal(billing.due, new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10));
   await ok(owner, '/v1/admin/orders/payments', { payments: [{ orderId: order.id, amount: 3015, method: 'cash', paidOn: today }] });
   billing = (await appOrders(auth)).find((one) => one.number === order.number)!.billing!;
   assert.equal(billing.paid, billing.bill);

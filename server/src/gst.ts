@@ -262,7 +262,7 @@ export const InvoiceDraftSchema = InvoiceDraft;
 /** Invoices in the admin's shape (admin/src/data/types.ts SalesInvoice). */
 export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
   sql`
-    select json_strip_nulls(json_build_object(
+    select jsonb_strip_nulls(json_build_object(
       'id', i.id::text, 'orderId', i.order_id::text, 'orderNumber', o.number, 'number', i.number, 'financialYear', i.financial_year,
       'invoiceDate', i.invoice_date, 'status', i.status, 'customerName', i.customer_name, 'customerGstin', i.customer_gstin,
       'billingAddress', i.billing_address, 'placeOfSupply', i.place_of_supply, 'posCode', i.pos_code, 'interstate', i.interstate,
@@ -274,10 +274,6 @@ export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
       'billDiscount', i.bill_discount::float8, 'billDiscountPct', i.bill_discount_pct::float8, 'allowNegativeStock', i.allow_negative_stock,
       'quotationId', i.quotation_id::text, 'quotationNumber', (select q.number from quotations q where q.id = i.quotation_id),
       'duplicateOf', i.duplicate_of::text, 'version', i.version,
-      'templateId', i.template_id::text,
-      'customerTemplateId', (select c.invoice_template_id::text from customers c
-        where c.id = coalesce((select merged_into from customers where id = coalesce(i.customer_id, d.customer_id)), coalesce(i.customer_id, d.customer_id))),
-      'orderStatus', o.status, 'receivedConfirmedAt', o.received_confirmed_at,
       'reopenedBy', i.reopened_by, 'reopenedAt', i.reopened_at, 'reopenReason', nullif(i.reopen_reason, ''),
       -- What's been paid: through the order for an order's invoice, on the bill itself for a counter bill.
       'paid', case when i.return_id is not null then null
@@ -297,6 +293,12 @@ export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
           'discountValue', l.discount_value::float8, 'effectivePct', l.effective_pct::float8, 'discountStatus', l.discount_status,
           'discountApprovalId', l.discount_approval_id::text) order by l.position)
         from sales_invoice_items l where l.invoice_id = i.id)
+    )::jsonb || jsonb_build_object(
+      -- In a second object: Postgres takes at most 100 arguments to a function.
+      'templateId', i.template_id::text,
+      'customerTemplateId', (select c.invoice_template_id::text from customers c
+        where c.id = coalesce((select merged_into from customers where id = coalesce(i.customer_id, d.customer_id)), coalesce(i.customer_id, d.customer_id))),
+      'orderStatus', o.status, 'receivedConfirmedAt', o.received_confirmed_at
     )) as invoice
     from sales_invoices i left join orders o on o.id = i.order_id left join app_devices d on d.id = o.device_id
     where ${where}
