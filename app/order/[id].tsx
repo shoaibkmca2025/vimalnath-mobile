@@ -2,14 +2,16 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 
+import { addressLine } from '@/components/AddressFields';
 import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/EmptyState';
 import { InsetGroup, ValueRow } from '@/components/InsetGroup';
+import { OrderBill } from '@/components/OrderBill';
 import { Screen } from '@/components/Screen';
 import { findShopProduct, formatINR } from '@/data/shop';
 import { useShopOrders } from '@/lib/admin-sync';
 import { useAppContent } from '@/lib/content-sync';
-import { formatOrderDate } from '@/lib/format';
+import { formatOrderDate, formatPhone } from '@/lib/format';
 import { buildOrderHtml } from '@/lib/order-pdf';
 import { pdfFileName, sharePdf } from '@/lib/pdf-export';
 import { useAppUI } from '@/providers/AppUIProvider';
@@ -97,8 +99,19 @@ export default function OrderScreen() {
         {number !== order.number ? <ValueRow label="Number on this phone" value={order.number} /> : null}
         <ValueRow label="Customer / site" value={order.customer} />
         {order.phone ? <ValueRow label="Phone" value={order.phone} /> : null}
-        {order.notes ? <ValueRow label="Notes" value={order.notes} /> : null}
+        {/* With a delivery below, the notes only repeat its address (kept there for older shop servers). */}
+        {order.notes && !order.delivery ? <ValueRow label="Notes" value={order.notes} /> : null}
       </InsetGroup>
+
+      {order.delivery ? (
+        <InsetGroup header="Deliver to" footer={order.delivery.type === 'saved' ? undefined : order.delivery.type === 'site' ? 'A site address used for this order.' : 'An address used for this order only.'}>
+          <ValueRow label="Receiver" value={order.delivery.receiverName} />
+          <ValueRow label="Contact" value={[order.delivery.contact, order.delivery.alternateContact].filter(Boolean).map(formatPhone).join(', ')} />
+          {order.delivery.siteName ? <ValueRow label="Site" value={order.delivery.siteName} /> : null}
+          <ValueRow label="Address" value={addressLine(order.delivery)} />
+          {order.delivery.instructions ? <ValueRow label="Instructions" value={order.delivery.instructions} /> : null}
+        </InsetGroup>
+      ) : null}
 
       {shop?.history?.length ? (
         <InsetGroup header="Progress at the shop">
@@ -109,6 +122,8 @@ export default function OrderScreen() {
       ) : null}
       {/* Say so instead of leaving the customer to wonder why there's no shop number yet. */}
       {!shop && <Text style={styles.notSent}>Sending to the shop. Its order number and progress show here once it arrives.</Text>}
+
+      <OrderBill central={shop} />
 
       <InsetGroup header="Items">
         {order.lines.map((line, index) => {
@@ -136,7 +151,7 @@ export default function OrderScreen() {
       </InsetGroup>
 
       <View style={styles.actions}>
-        <Button label="Share PDF" icon="share-outline" loading={sharing} loadingLabel="Creating PDF…" onPress={share} />
+        <Button label="Share Order PDF" icon="share-outline" variant={shop?.billing?.invoice ? 'gray' : 'filled'} loading={sharing} loadingLabel="Creating PDF…" onPress={share} />
         <Button label="Reorder" icon="refresh-outline" variant="gray" onPress={reorder} />
         <Button label="Delete Order" icon="trash-outline" variant="gray" destructive onPress={remove} />
       </View>

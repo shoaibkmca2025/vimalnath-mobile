@@ -124,7 +124,7 @@ export default function AddressScreen() {
 
 const styles = StyleSheet.create({
   loading: { marginTop: 32 },
-  form: { gap: 12, marginBottom: 24, paddingHorizontal: 16 },
+  form: { gap: 12, marginBottom: 24 },
   row: { flexDirection: 'row', gap: 12 },
   flex: { flex: 1, minWidth: 0 },
   defaultRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.card },

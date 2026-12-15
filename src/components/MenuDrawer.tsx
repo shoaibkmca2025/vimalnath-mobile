@@ -16,7 +16,8 @@ import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { colors, type } from '@/theme';
 
 const ITEMS: { label: string; icon: IconName; href: Href; color?: string }[] = [
-  { label: 'User', icon: 'person-circle-outline', href: '/user' },
+  // The card above opens the profile; this row is the account with the shop: what's been paid and what's left.
+  { label: 'Payments', icon: 'wallet-outline', href: '/payments' },
   { label: 'Installation Videos', icon: 'logo-youtube', href: '/videos', color: '#ff0000' },
   { label: 'Settings', icon: 'settings-outline', href: '/settings' },
   { label: 'More Apps', icon: 'apps-outline', href: '/more-apps' },
@@ -104,7 +105,7 @@ function MenuDrawer({ visible, onClose }: { visible: boolean; onClose: () => voi
         >
           <View style={styles.userPhoto}>
             {photo ? (
-              <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="none" accessibilityIgnoresInvertColors />
+              <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory" accessibilityIgnoresInvertColors />
             ) : (
               <Text style={styles.userInitials}>{initials || '?'}</Text>
             )}

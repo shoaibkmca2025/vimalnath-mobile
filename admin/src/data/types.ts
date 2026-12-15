@@ -30,7 +30,7 @@ export type Section = { code: string; name: string; system: string; bar: number;
 export type Video = { title: string; detail: string; url: string };
 export type VideoSection = { title: string; videos: Video[] };
 
-export type CutlistSystemId = 'telescopic' | 'synchronized' | 'folding';
+export type CutlistSystemId = 'telescopic' | 'synchronized' | 'folding' | 'shower';
 export type CutlistSystem = { id: CutlistSystemId; name: string; subtitle: string; photo: string | null };
 export type Configuration = { name: string; image: string };
 
@@ -95,7 +95,7 @@ export type OrderEvent = {
 /** Cash is due on delivery; credit, the Settings' credit period after it. */
 export type PaymentTerms = 'cash' | 'credit';
 /** return: a return's refund set against the order. store_credit: paid from credit the customer holds. */
-export type PaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'return' | 'store_credit';
+export type PaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'other' | 'return' | 'store_credit';
 
 /** Money received towards an order, in whole rupees, on the day staff say it came in (YYYY-MM-DD). */
 export type Payment = { id: string; amount: number; method: PaymentMethod; paidOn: string; note?: string; by: string; at: string };
@@ -120,6 +120,8 @@ export type Order = {
   source?: 'app' | 'admin';
   /** For an order sent from the admin: when the customer's app first received it. */
   customerSeenAt?: string;
+  /** When the customer confirmed in the app that the delivered order arrived. */
+  receivedConfirmedAt?: string;
   /** The inventory team's note (stock, transport, LR number). Seen by all staff, never by the customer. */
   inventoryNote?: { text: string; at: string; by: string };
   /** The App Users entry whose phone sent it: the person, their shop and its details as they are now. */
@@ -438,6 +440,12 @@ export type SalesInvoice = {
   cancelledBy?: string;
   cancelledAt?: string;
   cancelReason?: string;
+  /** The billing format chosen for it; missing: the customer's, else the default (data/formats.ts pickFormat). */
+  templateId?: string;
+  customerTemplateId?: string;
+  /** An order's invoice: the order's status, and when the customer confirmed in the app that it arrived. */
+  orderStatus?: OrderStatus;
+  receivedConfirmedAt?: string;
 };
 
 /** What a tax invoice prints besides the buyer's GST details: contacts, ship-to, and delivery and order references. */
@@ -505,7 +513,7 @@ export type AppFeedback = {
   customer: { id: number; name: string } | null;
 };
 
-export type ActivityArea = 'orders' | 'returns' | 'purchases' | 'catalogue' | 'calculators' | 'content' | 'settings';
+export type ActivityArea = 'orders' | 'returns' | 'purchases' | 'ledger' | 'catalogue' | 'calculators' | 'content' | 'settings';
 
 /** One change made in the admin, newest first in the log. */
 export type Activity = { id: string; at: string; by: string; area: ActivityArea; summary: string; to?: string };
@@ -814,7 +822,7 @@ export type ShopDetails = { legalName: string; tradeName: string; gstin: string;
 /** A unit a bill line can be in: the stock units, PAIR and the shop's own. `print` is what bills print. */
 export type MeasurementUnit = { code: string; label: string; print: string; builtIn: boolean };
 
-export type BillPaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'card';
+export type BillPaymentMethod = 'cash' | 'upi' | 'bank' | 'cheque' | 'card' | 'other';
 /** Money received against a counter bill. Voided ones stay on record. */
 export type BillPayment = {
   id: string;
@@ -908,11 +916,60 @@ export type Quotation = {
   notes?: string;
   invoiceId?: string;
   invoiceNumber?: string;
+  invoiceStatus?: SalesInvoice['status'];
+  /** estimate: an order's estimate (EST series), which becomes that order's tax invoice once approved. */
+  kind: 'quotation' | 'estimate';
+  orderId?: string;
+  orderNumber?: string;
+  orderStatus?: OrderStatus;
+  details?: InvoiceDetails;
+  templateId?: string;
+  customerTemplateId?: string;
   version: number;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
   items: InvoiceItem[];
+};
+
+/** Which parts of a document print (server/src/formats.ts). */
+export type FormatOptions = {
+  references: 'all' | 'filled' | 'none';
+  consignee: boolean;
+  hsnSummary: boolean;
+  bankDetails: boolean;
+  balance: boolean;
+  declaration: boolean;
+  amountInWords: boolean;
+  signature: boolean;
+  discountColumn: boolean;
+  discountAmountColumn: boolean;
+  prices: boolean;
+  jurisdiction: boolean;
+};
+export type FormatDocument = 'invoice' | 'estimate' | 'challan';
+/** A named way for bills to print: chosen per bill or customer, with one default for each kind of document. */
+export type InvoiceFormat = {
+  id: string;
+  name: string;
+  document: FormatDocument;
+  layout: 'classic' | 'modern' | 'compact';
+  paperSize: 'A4' | 'A5' | 'thermal';
+  heading: string;
+  themeColor: string;
+  logo: string | null;
+  signature: string | null;
+  footer: string;
+  declaration: string;
+  terms: string;
+  options: FormatOptions;
+  isDefault: boolean;
+  builtIn: boolean;
+  uses: number;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
 };
 
 // ---------- Category-wise discounts ----------

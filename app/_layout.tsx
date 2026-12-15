@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NotificationPrompt } from '@/components/NotificationPrompt';
 import { getAdminSyncStatus, initializeAdminSync, startAdminSync, subscribeAdminSync } from '@/lib/admin-sync';
 import { loadSavedContent, startContentSync } from '@/lib/content-sync';
+import { clearImageCacheAfterUpdate } from '@/lib/image-cache';
 import { startProfilePhotoSync } from '@/lib/profile-photo';
 import { startPush } from '@/lib/push';
 import { AppUIProvider } from '@/providers/AppUIProvider';
@@ -31,7 +32,8 @@ export default function RootLayout() {
   const ready = (fontsLoaded || Boolean(fontError)) && contentLoaded && loggedIn !== undefined;
 
   useEffect(() => {
-    void loadSavedContent().finally(() => setContentLoaded(true));
+    // After an install or update the picture cache starts again, before any picture shows (see image-cache.ts).
+    void Promise.all([loadSavedContent(), clearImageCacheAfterUpdate()]).finally(() => setContentLoaded(true));
   }, []);
   useEffect(() => {
     void initializeAdminSync().then(() => setLoggedIn(getAdminSyncStatus().connection.enabled));
@@ -62,8 +64,8 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: colors.background },
                 // The quick iOS-style slide; Android's default fade-and-grow takes about twice as long.
                 animation: 'ios_from_right',
-                // Screens underneath don't re-render while another screen is on top.
-                freezeOnBlur: true,
+                // No freezeOnBlur: a frozen screen is hidden with display: none, which sizes its images to zero,
+                // and expo-image drops a picture at zero size. Every photo then reloaded and blinked on the way back.
               }}
             >
               {/* Logging in or out swaps these; the app's screens can't be opened, even by a link, while logged out. */}
@@ -75,14 +77,21 @@ export default function RootLayout() {
                 <Stack.Screen name="telescopic" />
                 <Stack.Screen name="synchronized" />
                 <Stack.Screen name="folding" />
+                <Stack.Screen name="shower" />
                 <Stack.Screen name="glass-calculator" />
                 <Stack.Screen name="cart" />
+                <Stack.Screen name="checkout" />
+                {/* After an order is placed there's nothing to go back to: the cart is empty and checkout is done. */}
+                <Stack.Screen name="order-placed/[id]" options={{ gestureEnabled: false }} />
+                <Stack.Screen name="addresses" />
+                <Stack.Screen name="address/[id]" />
                 <Stack.Screen name="notifications" />
                 <Stack.Screen name="notification-settings" />
                 <Stack.Screen name="product/[id]" />
                 <Stack.Screen name="order/[id]" />
                 <Stack.Screen name="shop-order/[id]" />
                 <Stack.Screen name="user" />
+                <Stack.Screen name="payments" />
                 <Stack.Screen name="settings" />
                 <Stack.Screen name="more-apps" />
                 <Stack.Screen name="about" />

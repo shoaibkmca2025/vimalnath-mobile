@@ -1,27 +1,20 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/EmptyState';
 import { InsetGroup, ValueRow } from '@/components/InsetGroup';
-import { PlaceOrderSheet } from '@/components/PlaceOrderSheet';
 import { QtyStepper } from '@/components/QtyStepper';
 import { BarButton, Screen } from '@/components/Screen';
 import { findShopProduct, formatINR, productTitle } from '@/data/shop';
 import { needsUpdate, stockOf, useAppContent, type StockStates } from '@/lib/content-sync';
-import { useAppUI } from '@/providers/AppUIProvider';
 import { unitPrice, useCart, type CartLine } from '@/providers/CartProvider';
-import { useOrders, type OrderDetails } from '@/providers/OrdersProvider';
 import { colors, radius, type } from '@/theme';
 
 export default function CartScreen() {
-  const { showToast } = useAppUI();
   const { lines, count, setQty, clear } = useCart();
-  const { placeOrder } = useOrders();
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
   // Module 9.6: the shop can stop versions it knows send bad orders. Subscribing also refreshes the lines after a download.
   const { settings, stock } = useAppContent();
   const outdated = needsUpdate(settings.minAppVersion);
@@ -31,16 +24,6 @@ export default function CartScreen() {
   const priced = lines.filter((line) => unitPrice(line) !== undefined);
   const subtotal = priced.reduce((sum, line) => sum + (unitPrice(line) ?? 0) * line.qty, 0);
   const onRequest = lines.length - priced.length;
-
-  const confirm = (details: OrderDetails) => {
-    // The sheet can still be tapped while it closes, and by then the cart is empty.
-    if (!lines.length) return;
-    const order = placeOrder(lines, details);
-    clear();
-    setCheckoutOpen(false);
-    showToast(`Order ${order.number} sent to the shop.`);
-    router.replace({ pathname: '/order/[id]', params: { id: order.id } });
-  };
 
   return (
     <Screen
@@ -85,17 +68,10 @@ export default function CartScreen() {
               </Text>
             </View>
           )}
-          <Button label="Place Order" disabled={outdated || outOfStock > 0} onPress={() => setCheckoutOpen(true)} />
+          <Button label="Place Order" disabled={outdated || outOfStock > 0} onPress={() => router.push('/checkout')} />
           <Button label="Continue Shopping" variant="plain" size="medium" onPress={() => router.navigate('/')} style={styles.continue} />
         </>
       )}
-
-      <PlaceOrderSheet
-        visible={checkoutOpen}
-        summary={`${count} item${count === 1 ? '' : 's'} · ${formatINR(subtotal)}${onRequest ? ` + ${onRequest} priced from catalogue` : ''}`}
-        onClose={() => setCheckoutOpen(false)}
-        onSubmit={confirm}
-      />
     </Screen>
   );
 }

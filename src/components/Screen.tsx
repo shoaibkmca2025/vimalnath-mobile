@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, type Href } from 'expo-router';
-import { useRef, type ReactNode, type Ref } from 'react';
-import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type FlatListProps } from 'react-native';
+import { useRef, type ReactElement, type ReactNode, type Ref } from 'react';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type FlatListProps, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandLockup } from '@/components/BrandLockup';
@@ -34,6 +34,8 @@ type ScreenProps = {
   list?: Omit<FlatListProps<any>, 'ListHeaderComponent' | 'onScroll' | 'contentContainerStyle'>;
   /** The content fills the screen below the bar and scrolls itself (e.g. the PDF viewer); no large title. */
   fill?: boolean;
+  /** Pull down to refresh (a RefreshControl), for screens that show the shop's latest figures. */
+  refreshControl?: ReactElement<RefreshControlProps>;
   children: ReactNode;
 };
 
@@ -41,13 +43,15 @@ type ScreenProps = {
  * Screen with an iOS-style navigation bar: menu + brand + cart on tab roots, back button on pushed screens,
  * a large title that scrolls with the content, and a bar separator that appears once content scrolls under it.
  */
-export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing, grouped = false, scrollRef, list, fill = false, children }: ScreenProps) {
+export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing, grouped = false, scrollRef, list, fill = false, refreshControl, children }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const scrollY = useRef(new Animated.Value(0)).current;
   const background = grouped ? colors.groupedBackground : colors.background;
   const large = titleDisplay === 'large';
 
   const edgeOpacity = scrollY.interpolate({ inputRange: [0, 10], outputRange: [0, 1], extrapolate: 'clamp' });
+  // The inline title stays clear of the bar's buttons: the default three (bell, PDFs, cart) take 140 points.
+  const titleInset = trailing === undefined ? 148 : 110;
   // On pushed screens the inline title takes over once the large title has scrolled under the bar.
   const inlineOpacity = large ? scrollY.interpolate({ inputRange: [30, 46], outputRange: [0, 1], extrapolate: 'clamp' }) : 1;
 
@@ -102,7 +106,7 @@ export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing
           </View>
           {back && (
             <Animated.Text
-              style={[styles.inlineTitle, { opacity: inlineOpacity }]}
+              style={[styles.inlineTitle, { left: titleInset, right: titleInset, opacity: inlineOpacity }]}
               numberOfLines={1}
               maxFontSizeMultiplier={1.3}
               accessibilityRole={large ? undefined : 'header'}
@@ -139,6 +143,7 @@ export function Screen({ title, subtitle, back, titleDisplay = 'large', trailing
         ) : (
           <Animated.ScrollView
             ref={scrollRef}
+            refreshControl={refreshControl}
             onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver })}
             scrollEventThrottle={16}
             contentContainerStyle={styles.content}
@@ -182,7 +187,7 @@ const styles = StyleSheet.create({
   backLabel: { ...type.body, flex: 1, color: colors.tint },
   pressed: { opacity: 0.5 },
   trailing: { minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
-  inlineTitle: { ...type.headline, position: 'absolute', left: 110, right: 110, textAlign: 'center', pointerEvents: 'none' },
+  inlineTitle: { ...type.headline, position: 'absolute', textAlign: 'center', pointerEvents: 'none' },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator },
   content: { paddingHorizontal: space.gutter, paddingBottom: 40 },
   titleBlock: { marginTop: 2, marginBottom: 18 },

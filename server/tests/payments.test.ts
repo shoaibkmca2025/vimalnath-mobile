@@ -167,3 +167,55 @@ test('access: the inventory team never sees bills or payments and can’t record
   assert.equal((await send(`/v1/admin/orders/payments/${desk.payments![0]!.id}`, 'DELETE', undefined, sales.headers)).status, 403);
   assert.equal((await send(`/v1/admin/orders/${placed.id}/billing`, 'PUT', { terms: 'credit', bill: null }, sales.headers)).status, 403);
 });
+
+test('app: the customer’s Payments screen shows each bill, what staff recorded as paid, and what is left; only their own', { skip }, async () => {
+  const accountant = await staff('accountant');
+  // One customer, one app account, two orders of ₹3,000.
+  const token = `token-${++next}`;
+  const label = 'Statement Co';
+  await sql`with customer as (insert into customers (name) values (${label}) returning id) insert into app_devices (label, token_hash, customer_id) select ${label}, ${sha256(token)}, id from customer`;
+  const app = { Authorization: `Bearer ${token}` };
+  const lines = [{ productId: 'p2', code: 'TGH-55', name: 'Partition Hardware', option: 'SSS', qty: 2, mrp: 1500 }];
+  for (const id of ['first', 'second']) {
+    await send('/v1/app/orders', 'POST', { eventId: `order:${token}:${id}`, order: { id, createdAt: new Date().toISOString(), customer: label, lines } }, app);
+  }
+  const mine = ((await (await send('/v1/admin/orders', 'GET', undefined, accountant.headers)).json()) as Order[]).filter((item) => item.appUser?.label === label);
+  const [first, second] = mine.sort((a, b) => a.number.localeCompare(b.number));
+  await pay(accountant.headers, [
+    { orderId: Number(first!.id), amount: 1000, method: 'upi' },
+    { orderId: Number(second!.id), amount: 3000, method: 'cash' },
+  ]);
+
+  type Statement = { billed: number; paid: number; outstanding: number; overdue: number; bills: { number: string; amount: number; paid: number; remaining: number; state: string; due?: string; lateDays: number }[]; payments: { amount: number; method: string; against: string; date: string }[] };
+  const statement = async () => (await (await send('/v1/app/payments', 'GET', undefined, app)).json()) as Statement;
+  const open = await statement();
+  assert.deepEqual([open.billed, open.paid, open.outstanding, open.overdue], [6000, 4000, 2000, 0]);
+  // Still owing (not delivered, so not due yet) before paid.
+  assert.deepEqual(
+    open.bills.map((bill) => [bill.number, bill.amount, bill.paid, bill.remaining, bill.state]),
+    [
+      [first!.number, 3000, 1000, 2000, 'open'],
+      [second!.number, 3000, 3000, 0, 'paid'],
+    ],
+  );
+  assert.deepEqual(open.payments.map((payment) => [payment.amount, payment.method, payment.against, payment.date]).sort(), [[1000, 'upi', first!.number, today], [3000, 'cash', second!.number, today]].sort());
+
+  // Delivered 40 days ago on credit: due 30 days after, so 10 days overdue.
+  await sql`update orders set status = 'delivered' where id = ${first!.id}`;
+  await sql`insert into order_events (order_id, status, at, by) values (${first!.id}, 'delivered', now() - interval '40 days', 'Test')`;
+  const late = await statement();
+  assert.deepEqual([late.outstanding, late.overdue], [2000, 2000]);
+  assert.deepEqual([late.bills[0]!.number, late.bills[0]!.state, late.bills[0]!.lateDays], [first!.number, 'overdue', 10]);
+
+  // A payment staff record reaches the screen on its next read.
+  await pay(accountant.headers, [{ orderId: Number(first!.id), amount: 2000, method: 'bank' }]);
+  const settled = await statement();
+  assert.deepEqual([settled.paid, settled.outstanding, settled.overdue, settled.bills.every((bill) => bill.state === 'paid')], [6000, 0, 0, true]);
+
+  // Another customer sees only their own.
+  const other = `token-${++next}`;
+  await sql`with customer as (insert into customers (name) values ('Other Co') returning id) insert into app_devices (label, token_hash, customer_id) select 'Other Co', ${sha256(other)}, id from customer`;
+  const theirs = (await (await send('/v1/app/payments', 'GET', undefined, { Authorization: `Bearer ${other}` })).json()) as Statement;
+  assert.deepEqual([theirs.billed, theirs.bills.length, theirs.payments.length], [0, 0, 0]);
+  assert.equal((await send('/v1/app/payments')).status, 401);
+});

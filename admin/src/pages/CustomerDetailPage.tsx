@@ -7,7 +7,7 @@ import { Button, ButtonLink } from '@/components/Button';
 import { Card, CardHeader } from '@/components/Card';
 import { DataTable, type Column } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
-import { TextAreaField, TextField } from '@/components/Field';
+import { SelectField, TextAreaField, TextField } from '@/components/Field';
 import { PageHeader } from '@/components/PageHeader';
 import { CustomerGstCard } from '@/components/CustomerGstCard';
 import { PaymentDrawer } from '@/components/PaymentDrawer';
@@ -21,6 +21,7 @@ import { useData } from '@/data/useData';
 import type { Order } from '@/data/types';
 import { api, type ApiError } from '@/lib/api';
 import { handlesMoney, movesOrders, readSession } from '@/data/session';
+import { useFormats } from '@/hooks/useFormats';
 import { formatDate, formatINR, formatINRCompact, formatNumber, formatRelativeDay, formatRelativeTime, initials, plural, relativePhrase } from '@/lib/format';
 
 type Draft = { name: string; tags: string; note: string };
@@ -368,6 +369,7 @@ export default function CustomerDetailPage() {
             </Card>
 
             <CustomerGstCard customer={customer} onSaved={setCustomer} />
+            {movesOrders(readSession()?.role) && <CustomerFormatCard customer={customer} onSaved={setCustomer} />}
 
             <Card aria-labelledby="phones-title">
               <CardHeader id="phones-title" title="Their app" description={plural(customer.appUsers.length, 'phone')} />
@@ -441,6 +443,40 @@ export default function CustomerDetailPage() {
 
       {account && <PaymentDrawer open={paying} onClose={() => setPaying(false)} customer={customer.name} orders={account.unpaid} logTo={`/customers/${customer.id}`} />}
     </>
+  );
+}
+
+/** Which billing format this customer's bills print in (Owners and Sales); their bills can still pick another. */
+function CustomerFormatCard({ customer, onSaved }: { customer: CustomerRecord; onSaved: (customer: CustomerRecord) => void }) {
+  const toast = useToast();
+  const { formats } = useFormats();
+  const [saving, setSaving] = useState(false);
+  const invoiceFormats = (formats ?? []).filter((format) => format.document === 'invoice');
+  const fallback = invoiceFormats.find((format) => format.isDefault);
+  const save = async (value: string) => {
+    setSaving(true);
+    try {
+      onSaved(await api<CustomerRecord>(`/customers/${customer.id}`, 'PATCH', { invoiceTemplateId: value ? Number(value) : null }));
+      toast({ message: value ? `${customer.name}’s bills now print in ${invoiceFormats.find((format) => format.id === value)?.name ?? 'that format'}.` : `${customer.name}’s bills print in the default format.` });
+    } catch (problem) {
+      toast({ tone: 'error', message: problem instanceof Error ? problem.message : 'Couldn’t save the format.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Card aria-labelledby="format-title">
+      <CardHeader id="format-title" title="Billing format" description="How this customer’s tax invoices print, here and in their app. A bill can still be given another." />
+      <div className="card__body">
+        <SelectField
+          label="Format"
+          value={customer.invoiceTemplateId ?? ''}
+          disabled={!formats || saving}
+          onChange={(event) => void save(event.target.value)}
+          options={[{ value: '', label: `The default${fallback ? ` (${fallback.name})` : ''}` }, ...invoiceFormats.map((format) => ({ value: format.id, label: format.name }))]}
+        />
+      </div>
+    </Card>
   );
 }
 

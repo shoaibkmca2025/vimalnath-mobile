@@ -1,7 +1,7 @@
 import type { ImageSourcePropType } from 'react-native';
 
 export type CutlistSystem = {
-  id: 'telescopic' | 'synchronized' | 'folding';
+  id: 'telescopic' | 'synchronized' | 'folding' | 'shower';
   name: string;
   subtitle: string;
   /** Systems without a photo render the drawn folding illustration. */
@@ -26,6 +26,14 @@ export const cutlistSystems: CutlistSystem[] = [
     name: '12 × 45 Sliding Folding System',
     subtitle: 'Compact folding panels',
     photo: require('../../assets/images/sliding-folding-photo.webp'),
+  },
+  // Its layouts are drawn below; each one's cutting sizes come with the shop's formula for it (Door, Fix + Door and Fix + Door + Fix so far).
+  {
+    id: 'shower',
+    name: 'Shower Enclosure',
+    subtitle: 'Hinged glass doors',
+    // The shop's photo (8 Dec 2026), portrait, set in the middle of a 4:3 card over a blurred copy so the whole enclosure shows.
+    photo: require('../../assets/images/shower-cubicle-photo.webp'),
   },
 ];
 
@@ -67,4 +75,19 @@ export const foldingConfigurations: FoldingConfiguration[] = [
   { name: '8 Door Sliding Folding System', image: require('../../assets/images/folding/config-08.jpg') },
   { name: '9 Door Sliding Folding System', image: require('../../assets/images/folding/config-09.jpg') },
   { name: '10 Door Sliding Folding System', image: require('../../assets/images/folding/config-10.jpg') },
+];
+
+export type ShowerConfiguration = { name: string; image: ImageSourcePropType };
+
+// The layouts the shop asked for (8 Dec 2026), rendered in 3D by scripts/render_shower_enclosure.py: the shop's slim
+// gold-framed enclosures in a white marble bathroom, all from the same front three-quarter view; each door with a gold
+// towel-bar handle, no hinges shown. A back fix runs from the front glass back to the wall: from the end of the door for
+// an L type, from between the two doors for a T type (an upside-down T, making two compartments).
+export const showerConfigurations: ShowerConfiguration[] = [
+  { name: 'Door', image: require('../../assets/images/shower/shower_door_01.webp') },
+  { name: 'Double Door', image: require('../../assets/images/shower/shower_double_door_02.webp') },
+  { name: 'Fix + Door', image: require('../../assets/images/shower/shower_fix_door_03.webp') },
+  { name: 'Fix + Door + Fix', image: require('../../assets/images/shower/shower_fix_door_fix_04.webp') },
+  { name: 'L Type: Fix + Door + Back Fix', image: require('../../assets/images/shower/shower_l_type_05.webp') },
+  { name: 'T Type: Fix + Door + Door + Fix + Back Fix', image: require('../../assets/images/shower/shower_t_type_06.webp') },
 ];

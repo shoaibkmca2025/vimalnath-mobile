@@ -64,7 +64,7 @@ export function TaxInvoiceCard({ order }: { order: Order }) {
         ) : confirmed ? (
           <>
             <p className="muted" style={{ margin: 0 }}>
-              Not invoiced yet. The draft takes the bill, HSN and GST rates from Stock, for you to check before posting.
+              Not invoiced yet. Delivery posts it by itself. A draft made now starts from the approved estimate if there is one, else from the order with HSN and GST rates from Stock, for you to check before posting.
             </p>
             <Button icon={FilePlusIcon} loading={creating} onClick={create}>
               Make Tax Invoice

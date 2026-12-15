@@ -166,6 +166,45 @@ test('invoice: an unregistered buyer without a state can’t be posted; a compos
   assert.equal((await send(`/v1/admin/gst/invoices/${draft.id}`, 'DELETE', undefined, headers)).status, 200);
 });
 
+test('delivery: a delivered order’s tax invoice is posted on its own, from the staff draft if there is one; one that can’t be is still delivered, and the office is told', { skip }, async () => {
+  const headers = await owner();
+  await send('/v1/admin/gst/settings', 'PUT', settings, headers);
+  const invoicesOf = async (id: number) => (await (await send(`/v1/admin/gst/invoices?orderId=${id}`, 'GET', undefined, headers)).json()) as SalesInvoice[];
+  const deliver = (ids: number[]) => send('/v1/admin/orders/status', 'POST', { ids, status: 'delivered' }, headers);
+  const year = financialYear(new Date().toISOString().slice(0, 10));
+
+  // No invoice yet: drafted from the order at MRP and posted with the next number.
+  const plain = await order({ gstin: '27AAACR5055K1Z7' });
+  assert.equal((await deliver([plain])).status, 200);
+  const [first] = await invoicesOf(plain);
+  assert.deepEqual([first!.status, first!.total], ['posted', 3540]);
+  assert.ok(first!.number?.startsWith(`VSC-${year}-`), first!.number);
+
+  // A draft staff left with a 47% discount is the one posted, as they left it.
+  const discounted = await order({ gstin: '27AAACR5055K1Z7' });
+  const draft = (await answer(await send('/v1/admin/gst/invoices', 'POST', { orderId: discounted }, headers))).invoices[0]!;
+  await send(`/v1/admin/gst/invoices/${draft.id}`, 'PUT', { invoiceDate: draft.invoiceDate, customerName: draft.customerName, customerGstin: draft.customerGstin, items: draft.items.map((item) => ({ ...item, discountPct: 47 })), details: draft.details }, headers);
+  assert.equal((await deliver([discounted])).status, 200);
+  const [second] = await invoicesOf(discounted);
+  assert.deepEqual([second!.id, second!.status, second!.total], [draft.id, 'posted', 1876]);
+
+  // Delivered again after an undo: still the one invoice.
+  await send('/v1/admin/orders/status', 'POST', { ids: [plain], status: 'dispatched' }, headers);
+  await deliver([plain]);
+  assert.deepEqual((await invoicesOf(plain)).map((invoice) => [invoice.id, invoice.status]), [[first!.id, 'posted']]);
+
+  // A buyer with no state can't be invoiced: the order is delivered all the same, its draft stays to be fixed, and the
+  // office hears why.
+  const unknown = await order({});
+  assert.equal((await deliver([unknown])).status, 200);
+  const [held] = await sql`select status from orders where id = ${unknown}`;
+  assert.equal(held!.status, 'delivered');
+  assert.deepEqual((await invoicesOf(unknown)).map((invoice) => invoice.status), ['draft']);
+  const [told] = await sql`select title, message from notifications where event = 'invoice_not_issued' and entity_id = ${String(unknown)} limit 1`;
+  assert.match(told!.title as string, /^Tax invoice not issued: VSC-9\d+$/);
+  assert.match(told!.message as string, /couldn’t be posted: Choose the place of supply: the buyer’s state\. Open the order/);
+});
+
 test('purchases: IGST or CGST + SGST is fixed when the bill is saved; input tax credit is reviewed, never assumed', { skip }, async () => {
   const headers = await owner();
   await send('/v1/admin/gst/settings', 'PUT', settings, headers);

@@ -122,7 +122,7 @@ export function reportRoutes(sql: Sql) {
       sql<CashEntry[]>`
         select to_char(day, 'YYYY-MM-DD') as day, kind, ref, party, method, "in"::float8 as "in", "out"::float8 as "out", link from (
           select p.paid_on as day, 'Customer payment' as kind, o.number as ref, o.customer as party, p.method, p.amount::numeric as "in", 0::numeric as "out", '/orders/' || o.id as link, 1 as sort, p.id as id
-          from order_payments p join orders o on o.id = p.order_id where p.method in ('cash', 'upi', 'bank', 'cheque')
+          from order_payments p join orders o on o.id = p.order_id where p.method in ('cash', 'upi', 'bank', 'cheque', 'other')
           union all
           select p.paid_on, 'Bill payment', coalesce(i.number, 'Advance'), i.customer_name, case p.method when 'card' then 'bank' else p.method end,
             p.amount, 0, '/billing/' || i.id, 1, p.id

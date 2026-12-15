@@ -36,7 +36,25 @@ export type CentralOrder = {
   /** 'admin' for an order the shop sent for the customer to confirm. */
   source?: 'app' | 'admin';
   details?: ShopOrderDetails | null;
+  /** The order's bill from the shop; missing from shop servers from before invoices reached the app. */
+  billing?: OrderBilling | null;
 };
+/**
+ * An order's bill as the shop keeps it: its tax invoice once issued (the same one the shop has), an estimate the shop sent,
+ * what is paid and still owed, and when it falls due. Days are YYYY-MM-DD.
+ */
+export type OrderBilling = {
+  bill: number;
+  paid: number;
+  terms?: 'cash' | 'credit';
+  deliveredAt?: string;
+  due?: string;
+  receivedConfirmedAt?: string;
+  invoice?: { id: string; number: string; date: string; total: number };
+  estimate?: { id: string; number: string; date: string; total: number; status: 'sent' | 'accepted' | 'converted'; validUntil?: string };
+};
+/** A tax invoice or estimate as the shop's page, for the app to view, keep and share as a PDF. */
+export type ShopDocument = { html: string; number: string; title: string; fileName: string; total: number };
 export type SyncStatus = {
   connection: AdminConnection;
   connected: boolean;
@@ -96,8 +114,14 @@ const CONNECTION_KEY = 'vimalnath:admin-connection:v1';
 const OUTBOX_KEY = 'vimalnath:admin-outbox:v1';
 const ORDERS_KEY = 'vimalnath:orders';
 const PROFILE_KEY = 'vimalnath:profile';
-// Built in; a development build points at a local server with EXPO_PUBLIC_SHOP_URL in .env.
-const SHOP_URL = process.env.EXPO_PUBLIC_SHOP_URL || 'https://vimalnath-admin.shoaibk-mca2024.workers.dev';
+// The shop's server (the VPS). Built in, the same as eas.json; a development build points at a local server with
+// EXPO_PUBLIC_SHOP_URL in .env.
+const LIVE_SHOP_URL = 'https://admin.94-103-163-234.sslip.io';
+const SHOP_URL = process.env.EXPO_PUBLIC_SHOP_URL || LIVE_SHOP_URL;
+// Addresses the same server had before. The old Cloudflare address only passes calls on to the VPS, with the same
+// accounts and orders, so a phone linked through it carries on at the VPS with its login and anything waiting to send.
+const FORMER_SHOP_URLS = ['https://vimalnath-admin.shoaibk-mca2024.workers.dev'];
+const movedShopUrl = (url: string | undefined) => (url && FORMER_SHOP_URLS.includes(url) ? LIVE_SHOP_URL : url);
 const MAX_EVENTS = 400;
 const MAX_QUEUE_CHARACTERS = 750_000;
 const DEFAULT: AdminConnection = { enabled: false, baseUrl: '', deviceToken: '', activitySharing: false, allowLocalHttp: false };
@@ -111,6 +135,11 @@ let syncing: Promise<void> | undefined;
 const listeners = new Set<(status: SyncStatus) => void>();
 
 function publish(patch: Partial<SyncStatus> = {}) {
+  // Every sync downloads the shop's orders again; when nothing in them changed the list stays the same one, so the
+  // tab bar and the order screens don't draw again for nothing.
+  if (patch.centralOrders && patch.centralOrders !== current.centralOrders && JSON.stringify(patch.centralOrders) === JSON.stringify(current.centralOrders)) {
+    patch = { ...patch, centralOrders: current.centralOrders };
+  }
   current = { ...current, ...patch, connection: { ...connection }, pending: outbox.events.length };
   listeners.forEach((listener) => listener(current));
 }
@@ -147,12 +176,13 @@ export function initializeAdminSync(): Promise<void> {
     try {
       const [savedConnection, savedQueue] = await Promise.all([AsyncStorage.getItem(CONNECTION_KEY), AsyncStorage.getItem(OUTBOX_KEY)]);
       if (savedConnection) connection = { ...DEFAULT, ...JSON.parse(savedConnection) };
+      connection = { ...connection, baseUrl: movedShopUrl(connection.baseUrl) ?? '' };
       if (savedQueue) {
         const saved = JSON.parse(savedQueue) as Outbox;
         if (!saved || !Array.isArray(saved.events) || saved.events.some((event) => !event.eventId || !['orders', 'profile', 'activity'].includes(event.path))) {
           throw new Error('The saved sync queue needs recovery. Local orders are still available.');
         }
-        outbox = saved;
+        outbox = { ...saved, baseUrl: movedShopUrl(saved.baseUrl) };
       }
       if (!outbox.deviceId) {
         outbox = { ...outbox, deviceId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}` };
@@ -296,7 +326,7 @@ export async function deleteAccount(): Promise<void> {
 async function forgetAccount() {
   await locked(async () => {
     // Orders go before the account: if the app stops in between, no other account can pick them up.
-    // Also the last delivery address (PlaceOrderSheet), so the next account on this phone doesn't see it.
+    // Also the last delivery address the old order sheet kept, so the next account on this phone doesn't see it.
     await AsyncStorage.multiRemove([ORDERS_KEY, PROFILE_KEY, 'vimalnath:delivery-address']);
     connection = { ...DEFAULT };
     outbox = { deviceId: outbox.deviceId, events: [] };
@@ -447,6 +477,17 @@ export async function respondToShopOrder(id: string, decision: 'confirm' | 'decl
   publish({ connected: true, centralOrders: result.orders, error: undefined, lastSyncedAt: new Date().toISOString() });
 }
 
+/** The shop's page for one of this customer's tax invoices or estimates: the very document the shop keeps. */
+export async function fetchShopDocument(kind: 'invoice' | 'estimate', id: string): Promise<ShopDocument> {
+  return request<ShopDocument>(await linked(), `documents/${kind}/${encodeURIComponent(id)}`);
+}
+
+/** Tells the shop a delivered order arrived; the order list then shows it confirmed. */
+export async function confirmOrderReceived(id: string): Promise<void> {
+  await request(await linked(), `orders/${encodeURIComponent(id)}/received`, {});
+  await syncAdmin().catch(() => {});
+}
+
 export type FeedbackKind = 'feedback' | 'problem' | 'suggestion';
 export type Feedback = { rating: number | null; kind: FeedbackKind; message: string; appVersion: string; platform: string };
 
@@ -547,6 +588,31 @@ export async function makeDefaultAddress(id: number): Promise<SavedAddress[]> {
 
 export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
   return request<NotificationPreferences>(await linked(), 'notifications/preferences');
+}
+
+/** paid: nothing left. overdue: past its due day. due: has a due day still to come. open: not delivered, so not due yet. noBill: ₹0 so far. */
+export type PaymentState = 'paid' | 'overdue' | 'due' | 'open' | 'noBill';
+/** One bill the customer owes for: an order, or a bill made at the shop's counter. Days are YYYY-MM-DD. */
+export type StatementBill = {
+  /** adjustment: an opening balance or adjustment the shop made in its Ledger. */
+  kind: 'order' | 'bill' | 'adjustment';
+  id: string;
+  number: string;
+  invoice?: string;
+  date: string;
+  amount: number;
+  paid: number;
+  remaining: number;
+  due?: string;
+  state: PaymentState;
+  lateDays: number;
+};
+export type StatementPayment = { id: string; date: string; amount: number; method: string; against: string };
+/** What the customer has paid Vimalnath and what is left, as the shop records it in the admin. */
+export type Statement = { billed: number; paid: number; outstanding: number; overdue: number; bills: StatementBill[]; payments: StatementPayment[] };
+
+export async function fetchPayments(): Promise<Statement> {
+  return request<Statement>(await linked(), 'payments');
 }
 
 export async function saveNotificationPreferences(changes: Partial<NotificationPreferences>): Promise<NotificationPreferences> {

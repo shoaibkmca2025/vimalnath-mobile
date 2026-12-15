@@ -1351,6 +1351,20 @@ button.cell-title {
   position: relative;
 }
 
+/*
+ * A table card clips its contents to its rounded corners, which also cut the matches off (on a bill with no items yet,
+ * all but the top of the first). A card with an item search lets them float out over the page instead, and rounds its
+ * table's bottom corners itself.
+ */
+.table-card:has(.item-picker) {
+  overflow: visible;
+}
+
+.table-card:has(.item-picker) > .table-scroll:last-child {
+  border-bottom-right-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-lg);
+}
+
 .item-picker__list {
   position: absolute;
   z-index: 20;

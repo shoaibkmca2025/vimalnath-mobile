@@ -253,6 +253,8 @@ const InvoiceDraft = z.object({
   billDiscount: Money('bill discount').optional(),
   billDiscountPct: z.number().min(0, 'Enter 0% or more.').max(100, 'Enter 100% or less.').nullable().optional(),
   allowNegativeStock: z.boolean().optional(),
+  /** The billing format it prints in (formats.ts); null: the customer's, else the default. Left out: unchanged. */
+  templateId: Id.nullable().optional(),
 });
 export type InvoiceDraft = z.output<typeof InvoiceDraft>;
 export const InvoiceDraftSchema = InvoiceDraft;
@@ -260,7 +262,7 @@ export const InvoiceDraftSchema = InvoiceDraft;
 /** Invoices in the admin's shape (admin/src/data/types.ts SalesInvoice). */
 export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
   sql`
-    select json_strip_nulls(json_build_object(
+    select jsonb_strip_nulls(json_build_object(
       'id', i.id::text, 'orderId', i.order_id::text, 'orderNumber', o.number, 'number', i.number, 'financialYear', i.financial_year,
       'invoiceDate', i.invoice_date, 'status', i.status, 'customerName', i.customer_name, 'customerGstin', i.customer_gstin,
       'billingAddress', i.billing_address, 'placeOfSupply', i.place_of_supply, 'posCode', i.pos_code, 'interstate', i.interstate,
@@ -280,7 +282,7 @@ export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
       'returnId', i.return_id::text, 'returnNumber', (select r.number from sales_returns r where r.id = i.return_id),
       'createdBy', i.created_by, 'createdAt', i.created_at, 'postedBy', i.posted_by, 'postedAt', i.posted_at,
       'cancelledBy', i.cancelled_by, 'cancelledAt', i.cancelled_at, 'cancelReason', nullif(i.cancel_reason, ''),
-      'customerId', coalesce(i.customer_id, (select d.customer_id from app_devices d where d.id = o.device_id)),
+      'customerId', coalesce(i.customer_id, d.customer_id),
       'items', (select json_agg(json_build_object('productId', l.product_id, 'option', l.option_label, 'description', l.description,
           'detail', l.detail, 'sku', l.sku, 'hsn', l.hsn, 'qty', l.qty::float8, 'unit', l.unit, 'rate', l.rate::float8, 'discountPct', l.discount_pct::float8,
           'discountAmount', l.discount_amount::float8, 'lineType', l.line_type, 'billDiscount', l.bill_discount::float8,
@@ -291,8 +293,14 @@ export const invoices = (sql: Sql | TransactionSql, where = sql`true`) =>
           'discountValue', l.discount_value::float8, 'effectivePct', l.effective_pct::float8, 'discountStatus', l.discount_status,
           'discountApprovalId', l.discount_approval_id::text) order by l.position)
         from sales_invoice_items l where l.invoice_id = i.id)
+    )::jsonb || jsonb_build_object(
+      -- In a second object: Postgres takes at most 100 arguments to a function.
+      'templateId', i.template_id::text,
+      'customerTemplateId', (select c.invoice_template_id::text from customers c
+        where c.id = coalesce((select merged_into from customers where id = coalesce(i.customer_id, d.customer_id)), coalesce(i.customer_id, d.customer_id))),
+      'orderStatus', o.status, 'receivedConfirmedAt', o.received_confirmed_at
     )) as invoice
-    from sales_invoices i left join orders o on o.id = i.order_id
+    from sales_invoices i left join orders o on o.id = i.order_id left join app_devices d on d.id = o.device_id
     where ${where}
     order by i.invoice_date desc, i.id desc`.then((rows) => rows.map((row) => row.invoice));
 
@@ -349,6 +357,7 @@ export async function saveDraft(tx: TransactionSql, id: number, input: InvoiceDr
     ...(draft.billDiscount !== undefined ? { bill_discount: figures.billDiscount } : {}),
     ...(draft.billDiscountPct !== undefined ? { bill_discount_pct: draft.billDiscountPct } : {}),
     ...(draft.allowNegativeStock !== undefined ? { allow_negative_stock: draft.allowNegativeStock } : {}),
+    ...(draft.templateId !== undefined ? { template_id: draft.templateId } : {}),
   };
   await tx`
     update sales_invoices set ${tx({
@@ -462,8 +471,12 @@ export async function customerBalance(tx: Sql | TransactionSql, customerId: numb
         from sales_invoices i
         where i.order_id is null and i.return_id is null and i.status = 'posted' and i.id <> ${exceptInvoice}
           and coalesce((select merged_into from customers where id = i.customer_id), i.customer_id) = (select id from who)), 0)
+      -- Opening balances and adjustments made in the Ledger.
+      + coalesce((select sum(a.debit - a.credit) from ledger_adjustments a
+        where a.party = 'customer' and a.cancelled_at is null
+          and coalesce((select merged_into from customers where id = a.customer_id), a.customer_id) = (select id from who)), 0)
     )::float8 as owed`;
-  return r2(row!.owed as number);
+  return Math.max(0, r2(row!.owed as number));
 }
 
 /**
@@ -471,6 +484,204 @@ export async function customerBalance(tx: Sql | TransactionSql, customerId: numb
  * seller's GSTIN and the buyer's balance before it. An order's invoice becomes the order's bill, so payments follow it; a
  * counter bill takes its goods from stock.
  */
+/** A bill's or estimate's saved lines as a draft takes them: for duplicating a bill, or turning an estimate into one. */
+export const linesOf = (rows: Record<string, unknown>[]) =>
+  rows.map((line) => ({
+    productId: line.product_id as string,
+    option: line.option_label as string,
+    description: line.description as string,
+    detail: line.detail as string,
+    sku: line.sku as string,
+    hsn: line.hsn as string,
+    qty: Number(line.qty),
+    unit: line.unit as string,
+    rate: Number(line.rate),
+    discountPct: Number(line.discount_pct),
+    discountAmount: Number(line.discount_amount),
+    lineType: line.line_type as 'goods' | 'charge',
+    gstRate: Number(line.gst_rate),
+  }));
+
+/**
+ * What an order's bill starts from, before anyone changes it: the buyer's GST details and contact, the delivery and
+ * order references, and each line at its MRP (or Stock's selling price) as the rate before GST, with HSN, unit and GST
+ * rate from Stock. Used for the order's estimate and for its tax invoice.
+ */
+export async function orderBillInput(tx: TransactionSql, orderId: number) {
+  const [order] = await tx`
+    select o.id, o.number, o.status, o.customer, o.phone as order_phone, o.placed_at, o.payment_terms, o.delivery,
+      cu.id as customer_id, cu.name as customer_name, cu.legal_name, cu.gstin, cu.billing_address, cu.state, cu.pincode,
+      d.name as person, d.phone, d.email, d.city, d.business, d.gstin as profile_gstin, d.address_line, d.area, d.landmark,
+      d.state as profile_state, d.pincode as profile_pincode
+    from orders o join app_devices d on d.id = o.device_id left join customers cu on cu.id = coalesce((select merged_into from customers where id = d.customer_id), d.customer_id)
+    where o.id = ${orderId} for update of o`;
+  if (!order) throw new HTTPException(404, { message: 'That order does not exist.' });
+  const lines = await tx`
+    select l.product_id, coalesce(l.option, '') as option, l.code, l.option_code, l.name, l.option as option_label, l.qty, l.mrp,
+      s.hsn, s.gst_rate::float8 as gst_rate, s.selling_price::float8 as selling_price, coalesce(s.unit, 'pcs') as unit
+    from order_lines l left join stock_items s on s.product_id = l.product_id and s.option_label = coalesce(l.option, '')
+    where l.order_id = ${orderId} order by l.position`;
+  // The buyer as the customer record has them (staff's GST details), else as they gave them in the app: their business,
+  // GSTIN and shop address. The goods go where the order says (checkout's delivery address), else to the buyer.
+  const gstin = ((order.gstin || order.profile_gstin || '') as string).toUpperCase();
+  const buyer = (order.legal_name || order.business || order.customer_name || order.customer) as string;
+  const profileAddress = [order.address_line, order.area, order.landmark ? `near ${order.landmark}` : '', order.city].filter(Boolean).join(', ');
+  const address = order.billing_address ? [order.billing_address, order.pincode].filter(Boolean).join(' ') : [profileAddress, order.profile_pincode].filter(Boolean).join(' ');
+  const delivery = (order.delivery ?? null) as Record<string, string> | null;
+  const state = (order.state || (gstin && GST_STATES[gstin.slice(0, 2)]) || order.profile_state || delivery?.state || '') as string;
+  const shipAddress = delivery?.addressLine ? [[delivery.addressLine, delivery.area, delivery.landmark ? `near ${delivery.landmark}` : '', delivery.city].filter(Boolean).join(', '), delivery.pincode].filter(Boolean).join(' ') : address;
+  const shipName = delivery?.addressLine ? delivery.siteName || buyer : buyer;
+  const today = indiaDay();
+  const input = {
+    invoiceDate: today,
+    customerName: buyer,
+    customerGstin: gstin,
+    billingAddress: address,
+    placeOfSupply: state,
+    notes: '',
+    details: {
+      buyerContact: order.person ?? '',
+      buyerPhone: order.phone || order.order_phone || '',
+      buyerEmail: order.email ?? '',
+      shipName,
+      shipAddress,
+      shipGstin: shipName === buyer ? gstin : '',
+      shipState: (delivery?.addressLine && delivery.state) || state,
+      shipContact: (delivery?.addressLine && delivery.receiverName) || order.person || '',
+      shipPhone: (delivery?.addressLine && delivery.contact) || order.phone || order.order_phone || '',
+      shipEmail: order.email ?? '',
+      reference: `${order.number} dt. ${shortDate(new Date(order.placed_at))}`,
+      paymentTerms: order.payment_terms === 'cash' ? 'Cash' : 'Credit',
+      destination: (delivery?.addressLine && delivery.city) || order.city || '',
+    } as Record<string, string>,
+    items: lines.map((line) => ({
+      productId: line.product_id as string,
+      option: line.option as string,
+      // As the shop's invoices read: the item's code, its name in the smaller line under it.
+      description: (line.option_code || line.code) as string,
+      detail: (line.option_label ? `${line.name} · ${line.option_label}` : line.name) as string,
+      sku: '',
+      hsn: (line.hsn ?? '') as string,
+      qty: Number(line.qty),
+      unit: line.unit as string,
+      rate: line.mrp !== null ? Number(line.mrp) : ((line.selling_price as number | null) ?? 0),
+      discountPct: 0,
+      discountAmount: 0,
+      lineType: 'goods' as 'goods' | 'charge',
+      gstRate: (line.gst_rate as number | null) ?? 18,
+    })),
+  };
+  return { order, input };
+}
+
+/**
+ * An approved estimate's lines for the order as it is now: each catalogue item at the estimate's rate and discount but
+ * in the quantity the order has (what is being delivered); an item no longer on the order is left out, and one added
+ * since is billed at its MRP. Charges (delivery, packing) and items typed by hand stay as the estimate has them.
+ */
+export type DraftLine = ReturnType<typeof linesOf>[number];
+export function estimateLinesForOrder(estimate: DraftLine[], order: DraftLine[]) {
+  const key = (line: { productId: string; option: string }) => `${line.productId}\u0000${line.option}`;
+  const ordered = new Map<string, number>();
+  for (const line of order) ordered.set(key(line), Math.round(((ordered.get(key(line)) ?? 0) + line.qty) * 1000) / 1000);
+  const quoted = new Map<string, number>();
+  for (const line of estimate) if (line.lineType === 'goods' && line.productId) quoted.set(key(line), Math.round(((quoted.get(key(line)) ?? 0) + line.qty) * 1000) / 1000);
+  const seen = new Set<string>();
+  const items: DraftLine[] = [];
+  for (const line of estimate) {
+    if (line.lineType !== 'goods' || !line.productId) {
+      items.push(line);
+      continue;
+    }
+    const want = ordered.get(key(line));
+    if (want === undefined) continue;
+    // The estimate's split of an item over several lines stands when it adds up to the order; otherwise its first line
+    // takes the order's quantity.
+    if (quoted.get(key(line)) === want) items.push(line);
+    else if (!seen.has(key(line))) items.push({ ...line, qty: want });
+    seen.add(key(line));
+  }
+  for (const line of order) if (!seen.has(key(line))) {
+    items.push(line);
+    seen.add(key(line));
+  }
+  return items;
+}
+
+/**
+ * A draft tax invoice for an order. From its approved estimate when it has one (the estimate is kept as it was, marked
+ * converted and linked both ways, so it never becomes a second invoice); else from the order at MRP. Refused for an order
+ * not yet confirmed, or one that already has an invoice.
+ */
+export async function draftOrderInvoice(tx: TransactionSql, orderId: number, by: string): Promise<number> {
+  const { order, input } = await orderBillInput(tx, orderId);
+  if (!['confirmed', 'packed', 'dispatched', 'delivered'].includes(order.status)) throw new HTTPException(400, { message: 'Only a confirmed order can be invoiced.' });
+  const [existing] = await tx`select number, status from sales_invoices where order_id = ${orderId} and status <> 'cancelled' and return_id is null`;
+  if (existing) throw new HTTPException(409, { message: existing.number ? `This order already has invoice ${existing.number}.` : 'This order already has a draft invoice.' });
+  // Approved, or turned into an invoice that was since cancelled (the order is being invoiced again).
+  const [estimate] = await tx`
+    select q.* from quotations q
+    where q.order_id = ${orderId} and q.kind = 'estimate'
+      and (q.status = 'accepted' or (q.status = 'converted' and (q.invoice_id is null or exists (select 1 from sales_invoices i where i.id = q.invoice_id and i.status = 'cancelled'))))
+    order by q.id desc limit 1 for update`;
+  let draft: InvoiceDraftInput = input;
+  if (estimate) {
+    const quoted = linesOf(await tx`select * from quotation_items where quotation_id = ${estimate.id} order by position`);
+    draft = {
+      ...input,
+      customerName: estimate.customer_name,
+      customerGstin: estimate.customer_gstin,
+      billingAddress: estimate.billing_address,
+      placeOfSupply: estimate.place_of_supply,
+      notes: estimate.notes,
+      details: { ...input.details, ...(estimate.details ?? {}) },
+      items: estimateLinesForOrder(quoted, input.items),
+      pricesIncludeGst: estimate.prices_include_gst,
+      billDiscount: Number(estimate.bill_discount),
+      billDiscountPct: estimate.bill_discount_pct === null ? null : Number(estimate.bill_discount_pct),
+    };
+  }
+  const [row] = await tx`
+    insert into sales_invoices ${tx({ order_id: orderId, invoice_date: input.invoiceDate, customer_name: draft.customerName, created_by: by, quotation_id: estimate?.id ?? null })}
+    returning id`;
+  const id = row!.id as number;
+  await saveDraft(tx, id, draft);
+  if (estimate) {
+    await tx`update quotations set status = 'converted', invoice_id = ${id}, version = version + 1, updated_at = now() where id = ${estimate.id}`;
+    await tx`insert into invoice_events ${tx({ invoice_id: id, kind: 'converted', note: `From estimate ${estimate.number}`, by })}`;
+  }
+  return id;
+}
+
+/**
+ * Once an order is delivered, its tax invoice: the draft staff left (with their discounts), else one drafted from the
+ * order now, posted with the next number. Nothing to do when it's already posted. When it can't be posted (no GST
+ * details for the shop, a line without a rate, the buyer's state unknown, a discount waiting for approval) the delivery
+ * still stands: the reason comes back, and any draft stays for staff to fix and post.
+ */
+export async function invoiceDeliveredOrder(tx: TransactionSql, orderId: number, by: string): Promise<{ number?: string; problem?: string }> {
+  const [existing] = await tx`select id, status, number from sales_invoices where order_id = ${orderId} and status <> 'cancelled' and return_id is null`;
+  if (existing?.status === 'posted') return { number: existing.number as string };
+  const refused = (error: unknown) => {
+    if (error instanceof HTTPException) return { problem: error.message };
+    throw error;
+  };
+  let id = existing?.id as number | undefined;
+  if (id === undefined) {
+    try {
+      id = await tx.savepoint((point) => draftOrderInvoice(point, orderId, by));
+    } catch (error) {
+      return refused(error);
+    }
+  }
+  try {
+    const posted = await tx.savepoint((point) => postInvoice(point, id!, by));
+    return { number: posted.number as string };
+  } catch (error) {
+    return refused(error);
+  }
+}
+
 export async function postInvoice(tx: TransactionSql, id: number, by: string) {
   const [invoice] = await tx`
     select status, number, financial_year, order_id, return_id, customer_id, invoice_date, total::float8 as total, pos_code, allow_negative_stock
@@ -609,69 +820,10 @@ export function gstRoutes(sql: Sql) {
     return c.json(await invoices(sql, orderId ? sql`i.order_id = ${parse(Id, orderId)}` : sql`true`));
   });
 
-  // A draft from an order: the buyer's GST details and contact, and each line at its MRP (or Stock's selling price) as
-  // the rate before GST, with HSN and GST rate from Stock. Staff set the discounts and check it before posting.
+  // A draft from an order (draftOrderInvoice); staff set the discounts and check it before posting.
   routes.post('/invoices', jsonBody(z.object({ orderId: Id })), async (c) => {
     const { orderId } = c.req.valid('json');
-    const by = c.get('staff').name;
-    const id = await sql.begin(async (tx) => {
-      const [order] = await tx`
-        select o.id, o.number, o.status, o.customer, o.phone as order_phone, o.placed_at, o.payment_terms,
-          cu.name as customer_name, cu.legal_name, cu.gstin, cu.billing_address, cu.state, cu.pincode,
-          d.name as person, d.phone, d.email, d.city
-        from orders o join app_devices d on d.id = o.device_id left join customers cu on cu.id = coalesce((select merged_into from customers where id = d.customer_id), d.customer_id)
-        where o.id = ${orderId} for update of o`;
-      if (!order) throw new HTTPException(404, { message: 'That order does not exist.' });
-      if (!['confirmed', 'packed', 'dispatched', 'delivered'].includes(order.status)) throw new HTTPException(400, { message: 'Only a confirmed order can be invoiced.' });
-      const [existing] = await tx`select number, status from sales_invoices where order_id = ${orderId} and status <> 'cancelled' and return_id is null`;
-      if (existing) throw new HTTPException(409, { message: existing.number ? `This order already has invoice ${existing.number}.` : 'This order already has a draft invoice.' });
-      const lines = await tx`
-        select l.product_id, coalesce(l.option, '') as option, l.code, l.option_code, l.name, l.option as option_label, l.qty, l.mrp,
-          s.hsn, s.gst_rate::float8 as gst_rate, s.selling_price::float8 as selling_price, coalesce(s.unit, 'pcs') as unit
-        from order_lines l left join stock_items s on s.product_id = l.product_id and s.option_label = coalesce(l.option, '')
-        where l.order_id = ${orderId} order by l.position`;
-      const buyer = order.legal_name || order.customer_name || order.customer;
-      const address = [order.billing_address, order.pincode].filter(Boolean).join(' ');
-      const today = indiaDay();
-      const [row] = await tx`insert into sales_invoices ${tx({ order_id: orderId, invoice_date: today, customer_name: buyer, created_by: by })} returning id`;
-      await saveDraft(tx, row!.id, {
-        invoiceDate: today,
-        customerName: buyer,
-        customerGstin: order.gstin ?? '',
-        billingAddress: address,
-        placeOfSupply: order.state ?? '',
-        notes: '',
-        details: {
-          buyerContact: order.person ?? '',
-          buyerPhone: order.phone || order.order_phone || '',
-          buyerEmail: order.email ?? '',
-          shipName: buyer,
-          shipAddress: address,
-          shipGstin: order.gstin ?? '',
-          shipState: order.state ?? '',
-          shipContact: order.person ?? '',
-          shipPhone: order.phone || order.order_phone || '',
-          shipEmail: order.email ?? '',
-          reference: `${order.number} dt. ${shortDate(new Date(order.placed_at))}`,
-          paymentTerms: order.payment_terms === 'cash' ? 'Cash' : 'Credit',
-          destination: order.city ?? '',
-        },
-        items: lines.map((line) => ({
-          productId: line.product_id,
-          option: line.option,
-          // As the shop's invoices read: the item's code, its name in the smaller line under it.
-          description: line.option_code || line.code,
-          detail: line.option_label ? `${line.name} · ${line.option_label}` : line.name,
-          hsn: line.hsn ?? '',
-          qty: Number(line.qty),
-          unit: line.unit,
-          rate: line.mrp !== null ? Number(line.mrp) : (line.selling_price ?? 0),
-          discountPct: 0,
-          gstRate: line.gst_rate ?? 18,
-        })),
-      });
-      return row!.id as number;
-    });
+    const id = await sql.begin((tx) => draftOrderInvoice(tx, orderId, c.get('staff').name));
     return c.json({ invoices: await invoices(sql, sql`i.id = ${id}`) }, 201);
   });
 
@@ -696,6 +848,8 @@ export function gstRoutes(sql: Sql) {
       await draftOnly(tx, id);
       const [numbered] = await tx`select number from sales_invoices where id = ${id} and number is not null`;
       if (numbered) throw new HTTPException(409, { message: `${numbered.number} was posted before and keeps its number. Post it again, or cancel it.` });
+      // A draft made from the order's estimate: the estimate is approved again, ready to become the invoice.
+      await tx`update quotations set status = 'accepted', invoice_id = null, version = version + 1, updated_at = now() where invoice_id = ${id}`;
       await tx`delete from sales_invoices where id = ${id}`;
     });
     return c.json({ removedInvoices: [String(id)] });

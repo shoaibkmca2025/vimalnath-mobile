@@ -6,15 +6,17 @@ import { z } from 'zod';
 
 import { AddressInput, addressesOf, Gstin, makeDefault, removeAddress, saveAddress, State, STATES } from './addresses.ts';
 import { clientOf } from './app.ts';
-import { readCalculators } from './calculators.ts';
+import { cutlistFor, FIRST_SYSTEMS, readCalculators } from './calculators.ts';
 import { readCatalogue } from './catalogue.ts';
 import { readContent } from './content.ts';
 import { AppFeedback, saveFeedback } from './feedback.ts';
 import { customerPhoto } from './media.ts';
 import { InboxIds, isPushService, PreferencesInput, readInboxQuery, webPushKeys } from './notifications.ts';
 import { inbox, markRead, notifyStaff, preferencesOf, remove, savePreferences, unreadOf } from './notify.ts';
-import { AppOrder, appOrders, placeOrder, respondToRequest } from './orders.ts';
+import { accountMayOpen, estimateDocument, invoiceDocument } from './documents.ts';
+import { AppOrder, appOrders, confirmReceived, placeOrder, respondToRequest } from './orders.ts';
 import { countAttempt, dummyHash, hashPassword, MAX_ATTEMPTS, newToken, only, passwordMatches, sha256, type Env } from './staff.ts';
+import { accountStatement } from './statement.ts';
 import { appStock } from './stock.ts';
 import { jsonBody, parse } from './validate.ts';
 
@@ -263,6 +265,19 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
     return c.json({ orders: await appOrders(sql, c.get('deviceId')) });
   });
 
+  // The customer confirms a delivered order arrived.
+  app.post('/orders/:id/received', async (c) => c.json({ receivedConfirmedAt: await confirmReceived(sql, c.get('deviceId'), parse(AppUserId, c.req.param('id'))) }));
+
+  // A tax invoice or estimate of theirs as a page (the same one the admin keeps), which the app turns into a PDF to view,
+  // keep and share. Anything not theirs is "not found", never "forbidden", so ids can't be probed.
+  app.get('/documents/:kind/:id', async (c) => {
+    const kind = c.req.param('kind');
+    const id = parse(AppUserId, c.req.param('id'));
+    if ((kind !== 'invoice' && kind !== 'estimate') || !(await accountMayOpen(sql, c.get('deviceId'), kind, id))) throw new HTTPException(404, { message: 'That document isn’t available.' });
+    const document = kind === 'invoice' ? await invoiceDocument(sql, id) : await estimateDocument(sql, id);
+    return c.json(document);
+  });
+
   app.post('/activity', jsonBody(ActivityEvent), async (c) => {
     const { eventId, ...activity } = c.req.valid('json');
     await sql`insert into app_events (device_id, event_id, kind, body) values (${c.get('deviceId')}, ${eventId}, 'activity', ${sql.json(activity)}) on conflict do nothing`;
@@ -272,8 +287,11 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
   // The phone sends the version it has (11.2): if nothing changed it gets only the version back; otherwise everything, about 40 KB gzipped.
   // shortcut: builds and fingerprints the whole catalogue on every check, and sends all of it when anything changed. Store a version
   // that each save moves on, and send only changed rows, once checks pass a few a second or the catalogue passes a few MB.
+  // The app lists the cutlist systems it can open (systems=telescopic,synchronized,…); apps that don't say get the first three.
   app.get('/content', compress(), async (c) => {
-    const content = await appContent(sql);
+    const known = c.req.query('systems')?.split(',') ?? FIRST_SYSTEMS;
+    const all = await appContent(sql);
+    const content = { ...all, cutlist: cutlistFor(all.cutlist, known) };
     const version = sha256(JSON.stringify(content)).slice(0, 16);
     return c.json(c.req.query('have') === version ? { version } : { version, content });
   });
@@ -308,6 +326,8 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
     return c.json({ profile, addresses: await addressesOf(sql, c.get('deviceId')) });
   });
   app.get('/addresses', async (c) => c.json({ addresses: await addressesOf(sql, c.get('deviceId')) }));
+  // The Payments screen: each bill, what's been paid and what's left (statement.ts), as the admin records payments.
+  app.get('/payments', async (c) => c.json(await accountStatement(sql, c.get('deviceId'))));
   app.post('/addresses', jsonBody(AddressInput), async (c) => {
     const id = await saveAddress(sql, c.get('deviceId'), c.req.valid('json'));
     return c.json({ id, addresses: await addressesOf(sql, c.get('deviceId')) }, 201);

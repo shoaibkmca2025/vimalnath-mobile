@@ -1,4 +1,4 @@
-import { formatInchSizeLH, formatSizeLH } from '@/lib/format';
+import { formatInches, formatInchSizeLH, formatSizeLH } from '@/lib/format';
 import { escapeHtml } from '@/lib/pdf-html';
 
 import type { GlassPlanResult } from './glass-calculator';
@@ -15,6 +15,23 @@ export type GlassPlanPdfInput = {
 /** Builds the printable HTML for a glass cutting plan — handed to expo-print to render as a PDF. */
 export function buildGlassPlanHtml({ systemName, customer, result, materialColour }: GlassPlanPdfInput): string {
   const generatedOn = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  // One size per box, or each panel's when they differ (Fix + Door: the fix and the door).
+  const sizes = (kind: 'cutting' | 'glass') =>
+    (result.panels ?? [null])
+      .map((panel) => {
+        const width = panel ? (kind === 'cutting' ? panel.cuttingWidth : panel.glassWidth) : kind === 'cutting' ? result.cuttingWidth : result.glassWidth;
+        const height = panel ? (kind === 'cutting' ? panel.cuttingHeight : panel.glassHeight) : kind === 'cutting' ? result.cuttingHeight : result.glassHeight;
+        const note = kind === 'cutting' ? (panel ? '' : 'Per panel') : `Qty ${panel ? panel.quantity : result.glassQuantity}`;
+        // L over the length and H over the height, each with its inches underneath.
+        return `${panel ? `<div class="panel">${escapeHtml(panel.name)}</div>` : ''}
+          <table class="lh">
+            <tr><th>L</th><th></th><th>H</th></tr>
+            <tr class="value"><td>${width}</td><td>×</td><td>${height} <span class="unit">mm</span></td></tr>
+            <tr class="inches"><td>${escapeHtml(formatInches(width))}</td><td></td><td>${escapeHtml(formatInches(height))}</td></tr>
+          </table>
+          ${note ? `<div class="note">${note}</div>` : ''}`;
+      })
+      .join('');
 
   return `
     <!doctype html>
@@ -37,6 +54,15 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
           section .value { font-size: 23px; font-weight: 700; }
           section .inches { margin-top: 2px; font-size: 15px; font-weight: 600; color: #5a6b8c; }
           section .note { margin-top: 4px; font-size: 12px; color: #5a6b8c; }
+          section .panel { margin-top: 8px; font-size: 14px; font-weight: 700; color: #0b1f4d; }
+          table.lh { border-collapse: collapse; margin-top: 2px; }
+          table.lh th { padding: 0 10px 0 0; font-size: 11px; font-weight: 700; color: #5a6b8c; text-align: left; }
+          table.lh td { padding: 0 10px 0 0; text-align: left; vertical-align: baseline; }
+          table.lh .value td { font-size: 23px; font-weight: 700; }
+          table.lh .value .unit { font-size: 15px; }
+          table.lh .inches td { font-size: 15px; font-weight: 600; color: #5a6b8c; }
+          .cutting table.lh .value td { color: #a30010; }
+          .glass table.lh .value td { color: #2458e8; }
           .cutting { background: #fdecee; }
           .cutting h2, .cutting .value { color: #a30010; }
           .glass { background: #edf2ff; }
@@ -63,8 +89,9 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
           </div>
           <div class="meta">
             <div><b>Generated</b> ${escapeHtml(generatedOn)}</div>
-            <div><b>Opening</b> ${formatSizeLH(result.openingWidth, result.openingHeight)}</div>
+            <div><b>${result.doorLength ? 'Full size' : 'Opening'}</b> ${formatSizeLH(result.openingWidth, result.openingHeight)}</div>
             <div>${escapeHtml(formatInchSizeLH(result.openingWidth, result.openingHeight))}</div>
+            ${result.doorLength ? `<div><b>Door length</b> ${result.doorLength} mm · ${escapeHtml(formatInches(result.doorLength))}</div>` : ''}
           </div>
         </div>
 
@@ -76,16 +103,12 @@ export function buildGlassPlanHtml({ systemName, customer, result, materialColou
         <div class="sizes">
         <section class="cutting">
           <h2>Cutting Size</h2>
-          <div class="value">${formatSizeLH(result.cuttingWidth, result.cuttingHeight)}</div>
-          <div class="inches">${escapeHtml(formatInchSizeLH(result.cuttingWidth, result.cuttingHeight))}</div>
-          <div class="note">Per panel</div>
+          ${sizes('cutting')}
         </section>
 
         <section class="glass">
           <h2>Glass Size</h2>
-          <div class="value">${formatSizeLH(result.glassWidth, result.glassHeight)}</div>
-          <div class="inches">${escapeHtml(formatInchSizeLH(result.glassWidth, result.glassHeight))}</div>
-          <div class="note">Qty ${result.glassQuantity}</div>
+          ${sizes('glass')}
         </section>
         </div>
 

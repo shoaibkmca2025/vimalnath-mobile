@@ -17,6 +17,8 @@ import { jsonBody, parse } from './validate.ts';
 const DAY = 86_400_000;
 const MAX_RUPEES = 100_000_000;
 export const METHODS = ['cash', 'upi', 'bank', 'cheque'] as const;
+/** A supplier can also be paid by other means (e.g. adjusted against a debt of theirs). Expenses keep the four. */
+export const SUPPLIER_PAYMENT_METHODS = [...METHODS, 'other'] as const;
 /** 2 digits for the state, the PAN, an entity number, Z, and a check character. */
 export const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const MEDIA = /^\/v1\/media\/[a-f0-9]{24}\.(webp|pdf)$/;
@@ -97,7 +99,7 @@ type PurchaseInput = z.output<typeof PurchaseInput>;
 const Payment = z.object({
   purchaseId: Id.nullable().default(null),
   amount: Rupees('amount').refine((amount) => amount > 0, 'Enter an amount above ₹0.'),
-  method: z.enum(METHODS, 'Choose how it was paid.'),
+  method: z.enum(SUPPLIER_PAYMENT_METHODS, 'Choose how it was paid.'),
   paidOn: Day('day it was paid'),
   note: Text(300).default(''),
 });
@@ -147,12 +149,14 @@ const suppliers = (sql: Sql | TransactionSql, where = sql`true`) => sql`
     coalesce(b.bills, 0)::int as bills, coalesce(b.billed, 0)::float8 as billed, coalesce(pay.paid, 0)::float8 as paid,
     coalesce(ret.credited, 0)::float8 as credited, coalesce(ret.refunded, 0)::float8 as refunded,
     -- Goods sent back lower what the shop owes once the supplier's credit note is in; money they refund puts it back.
-    (s.opening_balance + coalesce(b.billed, 0) - coalesce(pay.paid, 0) - coalesce(ret.credited, 0) + coalesce(ret.refunded, 0))::float8 as outstanding,
+    -- Adjustments made in the Ledger count too (a credit there is more owed).
+    (s.opening_balance + coalesce(b.billed, 0) - coalesce(pay.paid, 0) - coalesce(ret.credited, 0) + coalesce(ret.refunded, 0) + coalesce(adj.net, 0))::float8 as outstanding,
     to_char(b.last, 'YYYY-MM-DD') as "lastPurchase", coalesce(d.drafts, 0)::int as drafts
   from suppliers s
   left join lateral (select count(*) as bills, sum(total) as billed, max(bill_date) as last from purchases where supplier_id = s.id and status = 'received') b on true
   left join lateral (select sum(amount) as paid from supplier_payments where supplier_id = s.id) pay on true
   left join lateral (select count(*) as drafts from purchases where supplier_id = s.id and status = 'draft') d on true
+  left join lateral (select sum(credit - debit) as net from ledger_adjustments where supplier_id = s.id and cancelled_at is null) adj on true
   left join lateral (
     select sum(credit_note_amount) filter (where status in ('credited', 'settled', 'closed')) as credited,
       sum(refund_amount) filter (where settlement = 'refund' and status in ('settled', 'closed')) as refunded
@@ -364,6 +368,40 @@ export function purchaseRoutes(sql: Sql) {
   return routes;
 }
 
+export type SupplierPayment = z.output<typeof Payment>;
+
+/** Money paid to a supplier: against one of their bills (never more than it still owes), or on account. Returns its id. */
+export async function recordSupplierPayment(tx: TransactionSql, supplierId: number, payment: SupplierPayment, by: string) {
+  const [supplier] = await tx`select id from suppliers where id = ${supplierId} for update`;
+  if (!supplier) throw new HTTPException(404, { message: 'That supplier does not exist.' });
+  if (payment.purchaseId !== null) {
+    const [bill] = await tx`
+      select number, status, total::float8 as total, (select coalesce(sum(amount), 0)::float8 from supplier_payments where purchase_id = p.id) as paid
+      from purchases p where id = ${payment.purchaseId} and supplier_id = ${supplierId} for update`;
+    if (!bill) throw new HTTPException(400, { message: 'That bill isn’t from this supplier.', cause: { field: 'purchaseId' } });
+    if (bill.status === 'cancelled') throw new HTTPException(400, { message: `${bill.number} is cancelled, so it takes no payments.`, cause: { field: 'purchaseId' } });
+    if (r2(bill.paid + payment.amount) > bill.total) throw new HTTPException(400, { message: `That is more than ${bill.number} still owes (${rupees(r2(bill.total - bill.paid))}).`, cause: { field: 'amount' } });
+  }
+  const [saved] = await tx`insert into supplier_payments ${tx({ supplier_id: supplierId, purchase_id: payment.purchaseId, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, note: payment.note, by })} returning id`;
+  return saved!.id as number;
+}
+
+/** Removes a supplier payment entered by mistake, keeping a copy for the Ledger. Returns the bill it was against, if any. */
+export async function cancelSupplierPayment(tx: TransactionSql, supplierId: number, paymentId: number, by: string, reason: string) {
+  const [payment] = await tx`
+    select sp.id, sp.purchase_id, sp.amount, sp.method, sp.paid_on, sp.note, sp.by, sp.created_at, p.number
+    from supplier_payments sp left join purchases p on p.id = sp.purchase_id
+    where sp.id = ${paymentId} and sp.supplier_id = ${supplierId} for update of sp`;
+  if (!payment) throw new HTTPException(404, { message: 'That payment has already been removed.' });
+  await tx`
+    insert into payment_cancellations ${tx({
+      kind: 'supplier', payment_id: payment.id, supplier_id: supplierId, against: payment.number ?? '', amount: payment.amount, method: payment.method,
+      paid_on: payment.paid_on, note: payment.note, recorded_by: payment.by, recorded_at: payment.created_at, cancelled_by: by, reason,
+    })}`;
+  await tx`delete from supplier_payments where id = ${paymentId}`;
+  return (payment.purchase_id as number | null) ?? null;
+}
+
 /** /v1/admin/suppliers, for the Owner and the Accountant. */
 export function supplierRoutes(sql: Sql) {
   const routes = new Hono<Env>();
@@ -427,29 +465,17 @@ export function supplierRoutes(sql: Sql) {
   routes.post('/:id/payments', jsonBody(Payment), async (c) => {
     const supplierId = parse(Id, c.req.param('id'));
     const payment = c.req.valid('json');
-    const by = c.get('staff').name;
-    await sql.begin(async (tx) => {
-      const [supplier] = await tx`select id from suppliers where id = ${supplierId} for update`;
-      if (!supplier) throw new HTTPException(404, { message: 'That supplier does not exist.' });
-      if (payment.purchaseId !== null) {
-        const [bill] = await tx`
-          select number, status, total::float8 as total, (select coalesce(sum(amount), 0)::float8 from supplier_payments where purchase_id = p.id) as paid
-          from purchases p where id = ${payment.purchaseId} and supplier_id = ${supplierId} for update`;
-        if (!bill) throw new HTTPException(400, { message: 'That bill isn’t from this supplier.', cause: { field: 'purchaseId' } });
-        if (bill.status === 'cancelled') throw new HTTPException(400, { message: `${bill.number} is cancelled, so it takes no payments.`, cause: { field: 'purchaseId' } });
-        if (r2(bill.paid + payment.amount) > bill.total) throw new HTTPException(400, { message: `That is more than ${bill.number} still owes (${rupees(r2(bill.total - bill.paid))}).`, cause: { field: 'amount' } });
-      }
-      await tx`insert into supplier_payments ${tx({ supplier_id: supplierId, purchase_id: payment.purchaseId, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, note: payment.note, by })}`;
-    });
+    await sql.begin((tx) => recordSupplierPayment(tx, supplierId, payment, c.get('staff').name));
     return c.json({ supplier: (await suppliers(sql, sql`s.id = ${supplierId}`))[0], purchases: payment.purchaseId === null ? [] : await purchases(sql, sql`p.id = ${payment.purchaseId}`) }, 201);
   });
 
+  // A payment entered by mistake: it leaves the supplier's account, and a copy stays for the Ledger with who removed it and why.
   routes.delete('/:id/payments/:paymentId', async (c) => {
     const supplierId = parse(Id, c.req.param('id'));
     const paymentId = parse(Id, c.req.param('paymentId'));
-    const [row] = await sql`delete from supplier_payments where id = ${paymentId} and supplier_id = ${supplierId} returning purchase_id`;
-    if (!row) throw new HTTPException(404, { message: 'That payment has already been removed.' });
-    return c.json({ supplier: (await suppliers(sql, sql`s.id = ${supplierId}`))[0], purchases: row.purchase_id ? await purchases(sql, sql`p.id = ${row.purchase_id}`) : [] });
+    const reason = (c.req.query('reason') ?? '').trim().slice(0, 300);
+    const purchaseId = await sql.begin((tx) => cancelSupplierPayment(tx, supplierId, paymentId, c.get('staff').name, reason));
+    return c.json({ supplier: (await suppliers(sql, sql`s.id = ${supplierId}`))[0], purchases: purchaseId ? await purchases(sql, sql`p.id = ${purchaseId}`) : [] });
   });
 
   return routes;

@@ -9,11 +9,14 @@ import {
   cancelInvoice,
   computeInvoice,
   customerBalance,
+  draftOrderInvoice,
   financialYear,
   gstSettings,
   indiaDay,
   invoiceNumber,
   invoices,
+  linesOf,
+  orderBillInput,
   postInvoice,
   r2,
   saveDraft,
@@ -33,8 +36,9 @@ import { jsonBody, parse } from './validate.ts';
  * log, duplicating, reopening a posted bill to correct it, quotations, units, and how bills look.
  */
 
-const METHODS = ['cash', 'upi', 'bank', 'cheque', 'card'] as const;
-const METHOD_LABEL: Record<(typeof METHODS)[number], string> = { cash: 'cash', upi: 'UPI', bank: 'bank transfer', cheque: 'cheque', card: 'card' };
+export const BILL_PAYMENT_METHODS = ['cash', 'upi', 'bank', 'cheque', 'card', 'other'] as const;
+const METHODS = BILL_PAYMENT_METHODS;
+const METHOD_LABEL: Record<(typeof METHODS)[number], string> = { cash: 'cash', upi: 'UPI', bank: 'bank transfer', cheque: 'cheque', card: 'card', other: 'other means' };
 const DAY = 86_400_000;
 const MEDIA = /^\/v1\/media\/[a-f0-9]{24}\.webp$/;
 const Id = z.coerce.number().int().positive().max(2147483647);
@@ -161,24 +165,6 @@ async function createBill(tx: TransactionSql, input: InvoiceDraftInput, by: stri
   return row!.id as number;
 }
 
-/** A bill's lines as a draft takes them, for duplicating one or converting a quotation. */
-const linesOf = (rows: Record<string, unknown>[]) =>
-  rows.map((line) => ({
-    productId: line.product_id as string,
-    option: line.option_label as string,
-    description: line.description as string,
-    detail: line.detail as string,
-    sku: line.sku as string,
-    hsn: line.hsn as string,
-    qty: Number(line.qty),
-    unit: line.unit as string,
-    rate: Number(line.rate),
-    discountPct: Number(line.discount_pct),
-    discountAmount: Number(line.discount_amount),
-    lineType: line.line_type as 'goods' | 'charge',
-    gstRate: Number(line.gst_rate),
-  }));
-
 // ---------- Quotations ----------
 
 const Quotation = InvoiceDraftSchema.extend({ validUntil: Day('valid-until date', true).nullable().default(null) });
@@ -194,6 +180,11 @@ export const quotations = (sql: Sql | TransactionSql, where = sql`true`) =>
       'billDiscountPct', q.bill_discount_pct::float8, 'taxable', q.taxable::float8, 'cgst', q.cgst::float8, 'sgst', q.sgst::float8,
       'igst', q.igst::float8, 'roundOff', q.round_off::float8, 'total', q.total::float8, 'notes', nullif(q.notes, ''),
       'invoiceId', q.invoice_id::text, 'invoiceNumber', (select i.number from sales_invoices i where i.id = q.invoice_id),
+      'invoiceStatus', (select i.status from sales_invoices i where i.id = q.invoice_id),
+      'kind', q.kind, 'orderId', q.order_id::text, 'orderNumber', (select o.number from orders o where o.id = q.order_id),
+      'orderStatus', (select o.status from orders o where o.id = q.order_id),
+      'details', q.details, 'templateId', q.template_id::text,
+      'customerTemplateId', (select c.invoice_template_id::text from customers c where c.id = coalesce((select merged_into from customers where id = q.customer_id), q.customer_id)),
       'version', q.version, 'createdBy', q.created_by, 'createdAt', q.created_at, 'updatedAt', q.updated_at,
       'items', (select json_agg(json_build_object('productId', l.product_id, 'option', l.option_label, 'description', l.description,
           'detail', l.detail, 'sku', l.sku, 'hsn', l.hsn, 'qty', l.qty::float8, 'unit', l.unit, 'rate', l.rate::float8,
@@ -249,7 +240,8 @@ async function saveQuotation(tx: TransactionSql, id: number, input: z.output<typ
       round_off: figures.roundOff,
       total: figures.total,
       notes: input.notes,
-    })}, version = version + 1, updated_at = now() where id = ${id}`;
+      ...(input.templateId !== undefined ? { template_id: input.templateId } : {}),
+    })}${input.details ? tx`, details = ${tx.json(input.details)}` : tx``}, version = version + 1, updated_at = now() where id = ${id}`;
   await tx`delete from quotation_items where quotation_id = ${id}`;
   await tx`
     insert into quotation_items ${tx(
@@ -288,6 +280,49 @@ async function saveQuotation(tx: TransactionSql, id: number, input: z.output<typ
 }
 
 // ---------- Routes ----------
+
+export type BillPayment = { amount: number; method: (typeof BILL_PAYMENT_METHODS)[number]; paidOn: string; reference: string; note: string };
+
+/**
+ * Money against a counter bill: in full, in part, or in advance on a draft. Never more than the bill. Used by Billing and
+ * the Ledger alike, so both check and notify the same way. Returns the payment's id.
+ */
+export async function recordBillPayment(tx: TransactionSql, id: number, payment: BillPayment, staff: { name: string; id: number }) {
+  const by = staff.name;
+  const row = await lockBill(tx, id);
+  counterOnly(row);
+  if (row.status === 'cancelled') throw new HTTPException(409, { message: `${row.number} is cancelled, so it takes no payments.` });
+  const [{ paid }] = (await tx`select coalesce(sum(amount), 0)::float8 as paid from invoice_payments where invoice_id = ${id} and voided_at is null`) as unknown as [{ paid: number }];
+  if (r2(paid + payment.amount) > row.total)
+    throw new HTTPException(400, { message: `That’s more than the bill still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
+  const [saved] = await tx`insert into invoice_payments ${tx({ invoice_id: id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, reference: payment.reference, note: payment.note, by })} returning id`;
+  await tx`update sales_invoices set version = version + 1 where id = ${id}`;
+  // The buyer's app hears what came in (and when it's paid in full); the Owner and Accountant hear it too.
+  const left = r2(row.total - paid - payment.amount);
+  const name = row.number ?? `${row.customer_name}’s bill`;
+  const values = { amount: rupees(payment.amount), number: name, balance: left > 0 ? `${rupees(left)} is still to pay.` : 'It’s paid in full.', total: rupees(row.total), customer: row.customer_name, by };
+  const link = { entityType: 'invoice', entityId: id, data: { to: `/billing/${id}` } };
+  for (const account of await accountsOfCustomer(tx, row.customer_id)) {
+    await notifyCustomer(tx, account, 'payment_received', values, { entityType: 'invoice', entityId: id }, `payment_received:bill:${saved!.id}`);
+    if (left <= 0 && row.status === 'posted') await notifyCustomer(tx, account, 'invoice_paid', values, { entityType: 'invoice', entityId: id }, `invoice_paid:bill:${id}`);
+  }
+  await notifyStaff(tx, 'payment_recorded', values, link, { roles: ['accountant'], except: { id: staff.id } }, `payment_recorded:bill:${saved!.id}`);
+  if (left <= 0 && row.status === 'posted') await notifyStaff(tx, 'bill_paid', values, link, { roles: ['accountant'], except: { id: staff.id } }, `bill_paid:${id}`);
+  await event(tx, id, 'payment', by, { note: `${rupees(payment.amount)} by ${METHOD_LABEL[payment.method]}${payment.reference ? ` · ${payment.reference}` : ''}${row.status === 'draft' ? ' (advance)' : ''}` });
+  return saved!.id as number;
+}
+
+/** Voids a counter bill's payment with a reason; it stays on record, and the Ledger shows its reversal. Returns the bill's id. */
+export async function voidBillPayment(tx: TransactionSql, paymentId: number, by: string, reason: string) {
+  const [payment] = await tx`select invoice_id, amount::float8 as amount, voided_at from invoice_payments where id = ${paymentId}`;
+  if (!payment) throw new HTTPException(404, { message: 'That payment does not exist.' });
+  await lockBill(tx, payment.invoice_id);
+  if (payment.voided_at) throw new HTTPException(409, { message: 'That payment is already voided.' });
+  await tx`update invoice_payments set voided_by = ${by}, voided_at = now(), void_reason = ${reason} where id = ${paymentId}`;
+  await tx`update sales_invoices set version = version + 1 where id = ${payment.invoice_id}`;
+  await event(tx, payment.invoice_id, 'payment_voided', by, { note: `${rupees(payment.amount)} voided: ${reason}` });
+  return payment.invoice_id as number;
+}
 
 /** /v1/admin/billing. Owners and Sales make bills; the Accountant reads them and voids payments. */
 export function billingRoutes(sql: Sql) {
@@ -575,6 +610,25 @@ export function billingRoutes(sql: Sql) {
     return c.json(await answer(copy), 201);
   });
 
+  // The billing format a bill prints in (any bill: counter or order, draft or posted). Only its look changes, never a
+  // figure, so a posted bill may change format; the change is in its history. null: the customer's, else the default.
+  routes.post('/invoices/:id/format', only('owner', 'sales', 'accountant'), jsonBody(z.object({ templateId: Id.nullable() })), async (c) => {
+    const id = parse(Id, c.req.param('id'));
+    const { templateId } = c.req.valid('json');
+    const by = c.get('staff').name;
+    await sql.begin(async (tx) => {
+      const [row] = await tx`select i.number, i.template_id, t.name as was from sales_invoices i left join invoice_templates t on t.id = i.template_id where i.id = ${id} for update of i`;
+      if (!row) throw new HTTPException(404, { message: 'That bill does not exist.' });
+      const [format] = templateId ? await tx`select name, document from invoice_templates where id = ${templateId}` : [];
+      if (templateId && !format) throw new HTTPException(400, { message: 'That billing format has been deleted.', cause: { field: 'templateId' } });
+      if (format && format.document !== 'invoice') throw new HTTPException(400, { message: `${format.name} isn’t a tax invoice format.`, cause: { field: 'templateId' } });
+      if ((row.template_id ?? null) === (templateId ?? null)) return;
+      await tx`update sales_invoices set template_id = ${templateId} where id = ${id}`;
+      await event(tx, id, 'format', by, { note: `Prints in ${format?.name ?? 'the customer’s or default format'}${row.was ? ` (was ${row.was})` : ''}` });
+    });
+    return c.json(await answer(id));
+  });
+
   // Money against a counter bill: in full, in part, or in advance on a draft. Never more than the bill.
   const Payment = z.object({
     amount: z
@@ -590,52 +644,39 @@ export function billingRoutes(sql: Sql) {
   routes.post('/invoices/:id/payments', makers, jsonBody(Payment), async (c) => {
     const id = parse(Id, c.req.param('id'));
     const payment = c.req.valid('json');
-    const by = c.get('staff').name;
-    await sql.begin(async (tx) => {
-      const row = await lockBill(tx, id);
-      counterOnly(row);
-      if (row.status === 'cancelled') throw new HTTPException(409, { message: `${row.number} is cancelled, so it takes no payments.` });
-      const [{ paid }] = (await tx`select coalesce(sum(amount), 0)::float8 as paid from invoice_payments where invoice_id = ${id} and voided_at is null`) as unknown as [{ paid: number }];
-      if (r2(paid + payment.amount) > row.total)
-        throw new HTTPException(400, { message: `That’s more than the bill still owes (${rupees(r2(row.total - paid))}).`, cause: { field: 'amount' } });
-      const [saved] = await tx`insert into invoice_payments ${tx({ invoice_id: id, amount: payment.amount, method: payment.method, paid_on: payment.paidOn, reference: payment.reference, note: payment.note, by })} returning id`;
-      await tx`update sales_invoices set version = version + 1 where id = ${id}`;
-      // The buyer's app hears what came in (and when it's paid in full); the Owner and Accountant hear it too.
-      const left = r2(row.total - paid - payment.amount);
-      const name = row.number ?? `${row.customer_name}’s bill`;
-      const values = { amount: rupees(payment.amount), number: name, balance: left > 0 ? `${rupees(left)} is still to pay.` : 'It’s paid in full.', total: rupees(row.total), customer: row.customer_name, by };
-      const link = { entityType: 'invoice', entityId: id, data: { to: `/billing/${id}` } };
-      for (const account of await accountsOfCustomer(tx, row.customer_id)) {
-        await notifyCustomer(tx, account, 'payment_received', values, { entityType: 'invoice', entityId: id }, `payment_received:bill:${saved!.id}`);
-        if (left <= 0 && row.status === 'posted') await notifyCustomer(tx, account, 'invoice_paid', values, { entityType: 'invoice', entityId: id }, `invoice_paid:bill:${id}`);
-      }
-      await notifyStaff(tx, 'payment_recorded', values, link, { roles: ['accountant'], except: { id: c.get('staff').id } }, `payment_recorded:bill:${saved!.id}`);
-      if (left <= 0 && row.status === 'posted') await notifyStaff(tx, 'bill_paid', values, link, { roles: ['accountant'], except: { id: c.get('staff').id } }, `bill_paid:${id}`);
-      await event(tx, id, 'payment', by, { note: `${rupees(payment.amount)} by ${METHOD_LABEL[payment.method]}${payment.reference ? ` · ${payment.reference}` : ''}${row.status === 'draft' ? ' (advance)' : ''}` });
-    });
+    await sql.begin((tx) => recordBillPayment(tx, id, payment, c.get('staff')));
     return c.json(await answer(id), 201);
   });
 
   // A payment entered by mistake, or refunded, is voided with a reason; it stays on record.
   routes.post('/payments/:paymentId/void', only('owner', 'accountant'), jsonBody(z.object({ reason: z.string('Say why it’s voided.').trim().min(1, 'Say why it’s voided.').max(300) })), async (c) => {
     const paymentId = parse(Id, c.req.param('paymentId'));
-    const by = c.get('staff').name;
-    const id = await sql.begin(async (tx) => {
-      const [payment] = await tx`select invoice_id, amount::float8 as amount, voided_at from invoice_payments where id = ${paymentId}`;
-      if (!payment) throw new HTTPException(404, { message: 'That payment does not exist.' });
-      await lockBill(tx, payment.invoice_id);
-      if (payment.voided_at) throw new HTTPException(409, { message: 'That payment is already voided.' });
-      await tx`update invoice_payments set voided_by = ${by}, voided_at = now(), void_reason = ${c.req.valid('json').reason} where id = ${paymentId}`;
-      await tx`update sales_invoices set version = version + 1 where id = ${payment.invoice_id}`;
-      await event(tx, payment.invoice_id, 'payment_voided', by, { note: `${rupees(payment.amount)} voided: ${c.req.valid('json').reason}` });
-      return payment.invoice_id as number;
-    });
+    const id = await sql.begin((tx) => voidBillPayment(tx, paymentId, c.get('staff').name, c.req.valid('json').reason));
     return c.json(await answer(id));
   });
 
   // ---------- Quotations ----------
 
-  routes.get('/quotations', async (c) => c.json(await quotations(sql)));
+  // Every quotation and estimate; ?orderId= for one order's estimates.
+  routes.get('/quotations', async (c) => {
+    const orderId = c.req.query('orderId');
+    return c.json(await quotations(sql, orderId ? sql`q.order_id = ${parse(Id, orderId)}` : sql`true`));
+  });
+
+  // The format a quotation or estimate prints in (an estimate format); null: the customer's, else the default.
+  routes.post('/quotations/:id/format', makers, jsonBody(z.object({ templateId: Id.nullable() })), async (c) => {
+    const id = parse(Id, c.req.param('id'));
+    const { templateId } = c.req.valid('json');
+    await sql.begin(async (tx) => {
+      const [row] = await tx`select number from quotations where id = ${id} for update`;
+      if (!row) throw new HTTPException(404, { message: 'That quotation does not exist.' });
+      const [format] = templateId ? await tx`select name, document from invoice_templates where id = ${templateId}` : [];
+      if (templateId && !format) throw new HTTPException(400, { message: 'That billing format has been deleted.', cause: { field: 'templateId' } });
+      if (format && format.document !== 'estimate') throw new HTTPException(400, { message: `${format.name} isn’t an estimate format.`, cause: { field: 'templateId' } });
+      await tx`update quotations set template_id = ${templateId}, updated_at = now() where id = ${id}`;
+    });
+    return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) });
+  });
 
   routes.post('/quotations', makers, jsonBody(Quotation), async (c) => {
     const input = c.req.valid('json');
@@ -654,8 +695,46 @@ export function billingRoutes(sql: Sql) {
     return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) }, 201);
   });
 
+  // An estimate for an order: priced from the order as its invoice would be, in its own EST series, one open at a time.
+  // Staff change its prices and discounts, add delivery charges, send it, approve it; delivery turns it into the invoice.
+  routes.post('/estimates', makers, jsonBody(z.object({ orderId: Id })), async (c) => {
+    const { orderId } = c.req.valid('json');
+    const by = c.get('staff').name;
+    const id = await sql.begin(async (tx) => {
+      const { order, input } = await orderBillInput(tx, orderId);
+      if (!['placed', 'confirmed', 'packed', 'dispatched'].includes(order.status))
+        throw new HTTPException(409, { message: order.status === 'delivered' ? `${order.number} is delivered, so it has its tax invoice.` : `${order.number} is ${order.status}, so it takes no estimate.` });
+      const [invoice] = await tx`select number from sales_invoices where order_id = ${orderId} and status <> 'cancelled' and return_id is null`;
+      if (invoice) throw new HTTPException(409, { message: invoice.number ? `${order.number} already has invoice ${invoice.number}.` : `${order.number} already has a draft invoice: set its prices there.` });
+      const [open] = await tx`select number from quotations where order_id = ${orderId} and kind = 'estimate' and status not in ('cancelled', 'expired')`;
+      if (open) throw new HTTPException(409, { message: `${order.number} already has estimate ${open.number}.` });
+      const settings = await billingSettings(tx);
+      const year = financialYear(input.invoiceDate);
+      const [counter] = await tx`
+        insert into invoice_counters (series, financial_year, last_number) values ('estimate', ${year}, 1)
+        on conflict (series, financial_year) do update set last_number = invoice_counters.last_number + 1 returning last_number`;
+      const number = invoiceNumber('EST', year, counter!.last_number as number);
+      const [row] = await tx`
+        insert into quotations ${tx({ number, financial_year: year, quote_date: input.invoiceDate, customer_name: input.customerName, created_by: by, kind: 'estimate', order_id: orderId })}
+        returning id`;
+      await saveQuotation(
+        tx,
+        row!.id as number,
+        parse(Quotation, {
+          ...input,
+          customerId: order.customer_id ?? null,
+          customerPhone: input.details.buyerPhone ?? '',
+          validUntil: isoDay(new Date(Date.parse(input.invoiceDate) + Number(settings.quotationDays) * DAY)),
+        }),
+      );
+      await tx`insert into activity_log ${tx({ by, area: 'orders', summary: `Made estimate ${number} for order ${order.number}`, to_path: `/billing/quotations/${row!.id}` })}`;
+      return row!.id as number;
+    });
+    return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) }, 201);
+  });
+
   const lockQuotation = async (tx: TransactionSql, id: number, version?: number) => {
-    const [row] = await tx`select id, number, status, version, invoice_id from quotations where id = ${id} for update`;
+    const [row] = await tx`select id, number, status, version, invoice_id, kind, order_id, total::float8 as total from quotations where id = ${id} for update`;
     if (!row) throw new HTTPException(404, { message: 'That quotation does not exist.' });
     if (version !== undefined && row.version !== version) throw new HTTPException(409, { message: `${row.number} was just changed. Reload to see what changed, then try again.` });
     return row;
@@ -680,6 +759,17 @@ export function billingRoutes(sql: Sql) {
       const row = await lockQuotation(tx, id, version);
       if (!QUOTE_MOVES[row.status]?.includes(to)) throw new HTTPException(409, { message: `${row.number} is ${row.status}, so it can’t be marked ${to}.` });
       await tx`update quotations set status = ${to}, version = version + 1, updated_at = now() where id = ${id}`;
+      const what = row.kind === 'estimate' ? 'estimate' : 'quotation';
+      const moved = { sent: 'Sent', accepted: 'Approved', expired: 'Marked expired', cancelled: 'Cancelled' }[to];
+      await tx`insert into activity_log ${tx({ by: c.get('staff').name, area: 'orders', summary: `${moved} ${what} ${row.number}`, to_path: `/billing/quotations/${id}` })}`;
+      // The customer sees a sent estimate on their order in the app, and hears about it once.
+      if (row.kind === 'estimate' && to === 'sent') {
+        const [order] = await tx`select id, number, device_id, client_order_id, source from orders where id = ${row.order_id}`;
+        if (order) {
+          const data: Record<string, string> = order.client_order_id && order.source !== 'admin' ? { orderId: order.client_order_id } : { shopOrderId: String(order.id) };
+          await notifyCustomer(tx, order.device_id, 'estimate_sent', { order: order.number, number: row.number, total: rupees(row.total) }, { entityType: 'order', entityId: order.id, data }, `estimate_sent:${id}`, order.id);
+        }
+      }
     });
     return c.json({ quotations: await quotations(sql, sql`q.id = ${id}`) });
   });
@@ -690,6 +780,12 @@ export function billingRoutes(sql: Sql) {
     const by = c.get('staff').name;
     const invoiceId = await sql.begin(async (tx) => {
       const row = await lockQuotation(tx, id, c.req.valid('json').version);
+      // An order's estimate becomes that order's invoice (draftOrderInvoice), once approved; never a second one.
+      if (row.kind === 'estimate') {
+        if (row.status === 'converted') throw new HTTPException(409, { message: `${row.number} is already the order’s invoice.` });
+        if (row.status !== 'accepted') throw new HTTPException(409, { message: `Approve ${row.number} first: only an approved estimate becomes the tax invoice.` });
+        return draftOrderInvoice(tx, row.order_id as number, by);
+      }
       if (row.invoice_id) throw new HTTPException(409, { message: `${row.number} is already an invoice.` });
       if (!['draft', 'sent', 'accepted', 'expired'].includes(row.status)) throw new HTTPException(409, { message: `${row.number} is ${row.status}, so it can’t become an invoice.` });
       const [quote] = await tx`select * from quotations where id = ${id}`;

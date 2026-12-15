@@ -75,7 +75,7 @@ export default function CutlistPage() {
 
   return (
     <>
-      <PageHeader title="Cutlist Systems" description="The sliding systems in the app’s Cutlist tab and the configurations people pick before calculating glass sizes." />
+      <PageHeader title="Cutlist Systems" description="The systems in the app’s Cutlist tab and the configurations people pick before calculating glass sizes." />
 
       <div className="toolbar">
         <Segmented<CutlistSystemId>
@@ -102,10 +102,16 @@ export default function CutlistPage() {
             {system.photo && <img src={system.photo} alt={`${system.name} cover photo`} style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: 'var(--radius-md)' }} />}
             <p className="notice">
               <InfoIcon size={16} weight="bold" aria-hidden />
-              <span>
-                Each configuration’s glass sizes come from its formula in the app, matched by the panel count in its name (for example 2+1). Rename one only if
-                the panel count stays the same.
-              </span>
+              {systemId === 'shower' ? (
+                <span>
+                  Door, Fix + Door and Fix + Door + Fix have their cutting sizes and material lists in the app, matched by the layout’s name, so keep those names. The other layouts’ sizes are still being added; until then, tapping one in the app says they are coming soon. Use Edit System to rename the system or add its cover photo.
+                </span>
+              ) : (
+                <span>
+                  Each configuration’s glass sizes come from its formula in the app, matched by the panel count in its name (for example 2+1). Rename one only if
+                  the panel count stays the same.
+                </span>
+              )}
             </p>
           </div>
         </Card>
@@ -114,6 +120,7 @@ export default function CutlistPage() {
           <h2 id="configs-title" style={{ marginBottom: 'var(--space-3)' }}>
             {plural(configurations.length, 'configuration')}
           </h2>
+          {configurations.length === 0 && <p className="cell-sub">None yet. They are added together with the system’s formula.</p>}
           <div className="media-grid">
             {configurations.map((configuration, index) => (
               <button key={`${configuration.name}-${index}`} type="button" className="media-card" onClick={() => editConfig(index)} aria-label={`Edit ${configuration.name}`}>

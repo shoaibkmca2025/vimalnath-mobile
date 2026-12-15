@@ -1,43 +1,61 @@
 import type { CSSProperties } from 'react';
 
-import { InvoiceDocument, type Company } from '@/components/InvoiceDocument';
+import { InvoiceDocument, type Company, type QuoteInfo } from '@/components/InvoiceDocument';
 import { discountsOf } from '@/data/billing';
+import { DEFAULT_OPTIONS, lookOf, optionsOf } from '@/data/formats';
 import { invoiceAmount, invoiceDay, invoiceHsnTable, invoiceTaxRows, printUnit } from '@/data/gst';
 import { codeOfState, stateOfGstin } from '@/data/india';
 import { r2 } from '@/data/purchases';
-import type { BillingSettings, InvoiceItem, SalesInvoice } from '@/data/types';
+import type { BillingSettings, FormatOptions, InvoiceFormat, InvoiceItem, SalesInvoice } from '@/data/types';
 import { rupeesInWords } from '@/lib/words';
 
 type Props = {
   invoice: SalesInvoice;
   settings: BillingSettings;
   company: Company;
-  /** A quotation printed as one: its validity instead of payments. */
-  quote?: { validUntil?: string };
-  /** Overrides Invoice Settings, e.g. to preview another template. */
+  /** A quotation printed as one: its validity instead of payments; an order's estimate with its own title. */
+  quote?: QuoteInfo;
+  /** The billing format it prints in (data/formats.ts): its design, paper, heading, look and the parts it shows. */
+  format?: InvoiceFormat | null;
+  /** The bill's delivery challan: goods and quantities only. */
+  challan?: boolean;
+  /** Overrides the format's design, e.g. to preview another one. */
   template?: BillingSettings['template'];
   paper?: BillingSettings['paperSize'];
 };
 
 /**
- * A counter bill (or quotation) in the template chosen under Invoice Settings: classic is the shop's Tally layout;
- * modern and compact are lighter, in the theme colour; thermal paper always gets the till-roll receipt.
+ * A counter bill (or quotation) in its billing format: classic is the shop's Tally layout; modern and compact are
+ * lighter, in the theme colour; thermal paper always gets the till-roll receipt; a challan always prints in the Tally
+ * layout without prices. Without a format, the design chosen under Invoice Settings.
  */
-export function BillDocument({ invoice, settings, company, quote, template = settings.template, paper = settings.paperSize }: Props) {
-  const look = { heading: settings.heading, footer: settings.footer, logo: settings.logo, signature: settings.signature };
-  if (paper === 'thermal') return <ThermalBill invoice={invoice} settings={settings} company={company} quote={quote} />;
-  if (template === 'classic')
+export function BillDocument({ invoice, settings: base, company, quote, format, challan = false, template, paper }: Props) {
+  const settings = lookOf(base, format);
+  const options = format ? optionsOf(format) : DEFAULT_OPTIONS;
+  const design = template ?? settings.template;
+  const sheet = paper ?? settings.paperSize;
+  // A challan printed through an invoice format keeps its own heading: it is never headed as a tax invoice.
+  const heading = challan && format?.document !== 'challan' ? '' : settings.heading;
+  const look = { heading, footer: settings.footer, logo: settings.logo, signature: options.signature ? settings.signature : null };
+  if (challan || !options.prices)
     return (
-      <div className={`bill-paper bill-paper--${paper}`}>
-        <InvoiceDocument invoice={invoice} settings={settings} company={company} look={look} quote={quote} />
+      <div className={`bill-paper bill-paper--${sheet === 'thermal' ? 'A4' : sheet}`}>
+        <InvoiceDocument invoice={invoice} settings={settings} company={company} look={look} options={options} challan />
       </div>
     );
-  return <ModernBill invoice={invoice} settings={settings} company={company} quote={quote} compact={template === 'compact'} paper={paper} />;
+  if (sheet === 'thermal') return <ThermalBill invoice={invoice} settings={settings} company={company} quote={quote} />;
+  if (design === 'classic')
+    return (
+      <div className={`bill-paper bill-paper--${sheet}`}>
+        <InvoiceDocument invoice={invoice} settings={settings} company={company} look={look} quote={quote} options={options} />
+      </div>
+    );
+  return <ModernBill invoice={invoice} settings={settings} company={company} quote={quote} compact={design === 'compact'} paper={sheet} options={options} />;
 }
 
 const titleOf = (invoice: SalesInvoice, settings: BillingSettings, quote?: Props['quote']) => {
   const heading = settings.heading || (settings.registrationType === 'composition' ? 'BILL OF SUPPLY' : 'TAX INVOICE');
-  if (quote) return 'QUOTATION';
+  if (quote) return quote.title || 'QUOTATION';
   if (invoice.status === 'cancelled') return `${heading} (CANCELLED)`;
   return invoice.status === 'draft' ? `${heading} (DRAFT)` : heading;
 };
@@ -45,7 +63,7 @@ const titleOf = (invoice: SalesInvoice, settings: BillingSettings, quote?: Props
 /** Discount on a line, as printed: "10% + ₹5". */
 const discountText = (item: InvoiceItem) => [item.discountPct ? `${item.discountPct}%` : '', item.discountAmount ? `₹${invoiceAmount(item.discountAmount)}` : ''].filter(Boolean).join(' + ');
 
-function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<Props, 'template'> & { compact: boolean; paper: BillingSettings['paperSize'] }) {
+function ModernBill({ invoice, settings, company, quote, compact, paper, options }: Omit<Props, 'template' | 'format' | 'paper'> & { compact: boolean; paper: BillingSettings['paperSize']; options: FormatOptions }) {
   const legalName = settings.legalName || company.companyName;
   const logo = settings.logo || company.logo;
   const sellerGstin = invoice.sellerGstin ?? settings.gstin;
@@ -84,7 +102,7 @@ function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<
           <div className="bill__doc">
             <h2 className="bill__title">{titleOf(invoice, settings, quote)}</h2>
             <dl className="bill__facts">
-              <dt>{quote ? 'Quotation No.' : 'Invoice No.'}</dt>
+              <dt>{quote ? (quote.label ?? 'Quotation No.') : 'Invoice No.'}</dt>
               <dd>{invoice.number ?? 'Draft'}</dd>
               <dt>Date</dt>
               <dd>{invoiceDay(invoice.invoiceDate)}</dd>
@@ -102,7 +120,7 @@ function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<
               )}
               {invoice.quotationNumber && (
                 <>
-                  <dt>Quotation</dt>
+                  <dt>{invoice.quotationNumber.startsWith('EST') ? 'Estimate' : 'Quotation'}</dt>
                   <dd>{invoice.quotationNumber}</dd>
                 </>
               )}
@@ -194,12 +212,14 @@ function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<
 
         <div className="bill__foot">
           <div className="bill__notes">
-            <p>
-              <span className="bill__label">Amount in words</span>
-              <br />
-              <strong>{rupeesInWords(invoice.total)}</strong>
-            </p>
-            {!compact && hsnRows.length > 0 && (
+            {options.amountInWords && (
+              <p>
+                <span className="bill__label">Amount in words</span>
+                <br />
+                <strong>{rupeesInWords(invoice.total)}</strong>
+              </p>
+            )}
+            {!compact && options.hsnSummary && hsnRows.length > 0 && (
               <table className="bill__hsn">
                 <thead>
                   <tr>
@@ -234,16 +254,18 @@ function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<
                 {invoice.notes}
               </p>
             )}
-            {(settings.bankName || settings.bankAccount) && !quote && (
+            {options.bankDetails && (settings.bankName || settings.bankAccount) && !quote && (
               <p>
                 <span className="bill__label">Bank details</span>
                 <br />
                 {[settings.bankName, settings.bankAccount && `A/c ${settings.bankAccount}`, settings.bankBranchIfsc].filter(Boolean).join(' · ')}
               </p>
             )}
-            {(quote || settings.terms || settings.declaration) && (
+            {options.declaration && (quote || settings.terms || settings.declaration) && (
               <p className="bill__muted bill__pre">
-                {quote ? `This is a quotation, not a tax invoice. Rates and taxes are as on its date${quote.validUntil ? `, valid until ${invoiceDay(quote.validUntil)}` : ''}.` : [settings.terms, settings.declaration].filter(Boolean).join('\n')}
+                {quote
+                  ? `This is ${quote.title ? 'an estimate' : 'a quotation'}, not a tax invoice. Rates and taxes are as on its date${quote.validUntil ? `, valid until ${invoiceDay(quote.validUntil)}` : ''}.`
+                  : [settings.terms, settings.declaration].filter(Boolean).join('\n')}
               </p>
             )}
           </div>
@@ -277,21 +299,23 @@ function ModernBill({ invoice, settings, company, quote, compact, paper }: Omit<
               {discounts.total > 0 && <FragmentPair label="You saved" value={`₹${invoiceAmount(discounts.total)}`} />}
               {paid > 0 && <FragmentPair label="Received" value={invoiceAmount(paid)} />}
               {counter && invoice.status === 'posted' && <FragmentPair label="Balance due" value={invoiceAmount(due)} strong />}
-              {invoice.previousBalance !== undefined && invoice.previousBalance !== null && !quote && (
+              {options.balance && invoice.previousBalance !== undefined && invoice.previousBalance !== null && !quote && (
                 <FragmentPair label="Previous balance" value={invoiceAmount(invoice.previousBalance)} />
               )}
             </dl>
-            <p className="bill__muted">Tax: {rupeesInWords(tax)}</p>
+            {options.amountInWords && <p className="bill__muted">Tax: {rupeesInWords(tax)}</p>}
           </div>
         </div>
 
         <footer className="bill__end">
-          <div className="bill__muted">{settings.jurisdiction}</div>
-          <div className="bill__sign">
-            <span>for {legalName}</span>
-            {settings.signature ? <img src={settings.signature} alt="" height={44} /> : <span className="bill__sign-space" />}
-            <span className="bill__muted">Authorised Signatory</span>
-          </div>
+          <div className="bill__muted">{options.jurisdiction ? settings.jurisdiction : ''}</div>
+          {options.signature && (
+            <div className="bill__sign">
+              <span>for {legalName}</span>
+              {settings.signature ? <img src={settings.signature} alt="" height={44} /> : <span className="bill__sign-space" />}
+              <span className="bill__muted">Authorised Signatory</span>
+            </div>
+          )}
         </footer>
         {settings.footer && <p className="bill__footer">{settings.footer}</p>}
       </article>
@@ -307,7 +331,7 @@ const FragmentPair = ({ label, value, strong }: { label: string; value: string; 
 );
 
 /** An 80 mm till-roll receipt: the same bill, one column. */
-function ThermalBill({ invoice, settings, company, quote }: Omit<Props, 'template' | 'paper'>) {
+function ThermalBill({ invoice, settings, company, quote }: Omit<Props, 'template' | 'paper' | 'format'>) {
   const legalName = settings.legalName || company.companyName;
   const discounts = discountsOf(invoice);
   const taxRows = invoiceTaxRows(invoice.items, invoice.interstate);

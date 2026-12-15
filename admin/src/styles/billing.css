@@ -600,3 +600,53 @@
     font-size: 8.5px;
   }
 }
+
+/* ---------- Billing Formats ---------- */
+
+.format-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.format-list__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  transition: background-color 120ms ease-out;
+}
+
+.format-list__row.is-shown {
+  background: var(--surface-sunken);
+}
+
+/* The whole name is the target that shows the format in the preview; the row reacts as it's pressed. */
+.format-list__main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.format-list__main:active {
+  opacity: 0.7;
+}
+
+.format-list__actions {
+  gap: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .format-list__row {
+    transition: none;
+  }
+}

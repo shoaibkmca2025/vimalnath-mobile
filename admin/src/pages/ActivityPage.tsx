@@ -1,4 +1,4 @@
-import { ArrowUUpLeftIcon, BookOpenIcon, CalculatorIcon, ClockCounterClockwiseIcon, GearSixIcon, ImagesIcon, ReceiptIcon, TruckIcon, type Icon } from '@phosphor-icons/react';
+import { ArrowUUpLeftIcon, BookOpenIcon, BooksIcon, CalculatorIcon, ClockCounterClockwiseIcon, GearSixIcon, ImagesIcon, ReceiptIcon, TruckIcon, type Icon } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
@@ -18,6 +18,7 @@ const AREAS: Record<ActivityArea, { label: string; icon: Icon }> = {
   orders: { label: 'Orders', icon: ReceiptIcon },
   returns: { label: 'Returns', icon: ArrowUUpLeftIcon },
   purchases: { label: 'Purchases', icon: TruckIcon },
+  ledger: { label: 'Ledger', icon: BooksIcon },
   catalogue: { label: 'Catalogue', icon: BookOpenIcon },
   calculators: { label: 'Calculators', icon: CalculatorIcon },
   content: { label: 'App content', icon: ImagesIcon },
@@ -85,7 +86,7 @@ export default function ActivityPage() {
               <Card>
                 <ol className="list">
                   {day.entries.map((entry) => {
-                    const { icon: AreaIcon, label } = AREAS[entry.area];
+                    const { icon: AreaIcon, label } = AREAS[entry.area] ?? AREAS.settings;
                     return (
                       <li key={entry.id} className="list-row">
                         <span className="icon-tile" aria-hidden>

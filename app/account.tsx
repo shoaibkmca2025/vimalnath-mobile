@@ -4,30 +4,42 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AddressFields, addressErrors, type AddressDraft } from '@/components/AddressFields';
 import { BrandLockup } from '@/components/BrandLockup';
 import { Button } from '@/components/Button';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { TextField } from '@/components/TextField';
 import { getAdminSyncStatus, logIn, registerAccount } from '@/lib/admin-sync';
+import { formatPhone, isFullPhone } from '@/lib/format';
 import { useAppContent } from '@/lib/content-sync';
+import { gstinProblem, HOME_STATE, stateOfGstin } from '@/lib/india';
 import { pickProfilePhoto, saveProfilePhoto, type ProfilePhoto } from '@/lib/profile-photo';
 import { colors, space, type } from '@/theme';
 
 type Mode = 'login' | 'register';
-type Form = { name: string; business: string; city: string; phone: string; password: string };
-type Errors = Partial<Record<keyof Form | 'form' | 'photo', string>>;
+type Form = { name: string; business: string; gstin: string; phone: string; password: string };
+type Errors = Partial<Record<keyof Form | keyof AddressDraft | 'form' | 'photo', string>>;
+
+const NO_ADDRESS: AddressDraft = { addressLine: '', area: '', landmark: '', city: '', state: HOME_STATE, pincode: '' };
 
 const MODES: { value: Mode; label: string }[] = [
   { value: 'login', label: 'Log In' },
   { value: 'register', label: 'Create Account' },
 ];
 
-/** The same checks the shop makes, so most mistakes show next to their field before anything is sent. */
-function check(mode: Mode, form: Form, photo: ProfilePhoto | null): Errors {
-  const errors: Errors = {};
-  if (mode === 'register' && !photo) errors.photo = 'Add your photo, so the shop knows who you are.';
+/** Whether any part of the shop's address has been typed (the state starts filled in). */
+const addressStarted = (address: AddressDraft) => [address.addressLine, address.area, address.landmark, address.city, address.pincode].some((part) => part.trim());
+
+/**
+ * The same checks the shop makes, so most mistakes show next to their field before anything is sent. Creating an
+ * account needs only a name, the mobile number and a password; the photo, shop name and address are optional, but an
+ * address that's begun must be complete.
+ */
+function check(mode: Mode, form: Form, address: AddressDraft): Errors {
+  const errors: Errors = mode === 'register' && addressStarted(address) ? { ...addressErrors(address) } : {};
   if (mode === 'register' && !form.name.trim()) errors.name = 'Enter your name.';
-  if (form.phone.replace(/\D/g, '').length < 10) errors.phone = 'Enter your 10-digit mobile number.';
+  if (mode === 'register' && gstinProblem(form.gstin)) errors.gstin = gstinProblem(form.gstin);
+  if (!isFullPhone(form.phone)) errors.phone = 'Enter your 10-digit mobile number.';
   if (mode === 'register' && form.password.length < 8) errors.password = 'Use at least 8 characters.';
   if (mode === 'login' && !form.password) errors.password = 'Enter your password.';
   return errors;
@@ -38,11 +50,13 @@ export default function AccountScreen() {
   const insets = useSafeAreaInsets();
   const { settings } = useAppContent();
   const [mode, setMode] = useState<Mode>('login');
-  const [form, setForm] = useState<Form>({ name: '', business: '', city: '', phone: '', password: '' });
+  const [form, setForm] = useState<Form>({ name: '', business: '', gstin: '', phone: '', password: '' });
+  // The shop's address: it becomes the account's default delivery address.
+  const [address, setAddress] = useState<AddressDraft>(NO_ADDRESS);
   // e.g. "You were logged out. Log in again." when the shop ended this phone's session.
   const [errors, setErrors] = useState<Errors>(() => ({ form: getAdminSyncStatus().error }));
   const [busy, setBusy] = useState(false);
-  // Required to create an account: taken with the front camera or chosen from the gallery, cropped square.
+  // Optional: taken with the front camera or chosen from the gallery, cropped square.
   const [photo, setPhoto] = useState<ProfilePhoto | null>(null);
   const register = mode === 'register';
 
@@ -58,8 +72,22 @@ export default function AccountScreen() {
   };
 
   const set = (key: keyof Form) => (value: string) => {
-    setForm((current) => ({ ...current, [key]: value }));
+    // The mobile number: 10 digits shown 5 + 5 ("98765 43210"), after the fixed +91; a pasted +91 or 0 is dropped.
+    const next = key === 'gstin' ? value.toUpperCase().replace(/\s/g, '') : key === 'phone' ? formatPhone(value) : value;
+    setForm((current) => ({ ...current, [key]: next }));
     setErrors((current) => ({ ...current, [key]: undefined }));
+    // A GSTIN names its state in its first two digits: fill the state from it while it's still the default.
+    const state = key === 'gstin' ? stateOfGstin(value) : undefined;
+    if (state) setAddress((current) => (current.state === HOME_STATE || !current.state ? { ...current, state } : current));
+  };
+
+  const changeAddress = (next: AddressDraft) => {
+    setErrors((current) => {
+      const cleared = { ...current };
+      for (const key of Object.keys(next) as (keyof AddressDraft)[]) if (next[key] !== address[key]) cleared[key] = undefined;
+      return cleared;
+    });
+    setAddress(next);
   };
 
   const switchMode = (next: Mode) => {
@@ -68,16 +96,29 @@ export default function AccountScreen() {
   };
 
   const submit = async () => {
-    const found = check(mode, form, photo);
+    const found = check(mode, form, address);
     setErrors(found);
     if (Object.keys(found).length) return;
     setBusy(true);
     try {
       if (register) {
-        await registerAccount({ name: form.name, business: form.business, city: form.city, email: '', phone: form.phone, password: form.password });
+        await registerAccount({
+          name: form.name.trim(),
+          business: form.business.trim(),
+          gstin: form.gstin.trim(),
+          email: '',
+          phone: form.phone.replace(/\D/g, ''),
+          password: form.password,
+          addressLine: address.addressLine.trim(),
+          area: address.area.trim(),
+          landmark: address.landmark.trim(),
+          city: address.city.trim(),
+          state: address.state,
+          pincode: address.pincode.trim(),
+        });
         // Kept on the phone and sent to the shop; if the send fails it's retried on the next link to the shop.
         if (photo) void saveProfilePhoto(photo).catch(() => {});
-      } else await logIn(form.phone, form.password);
+      } else await logIn(form.phone.replace(/\D/g, ''), form.password);
     } catch (error) {
       setErrors({ form: error instanceof Error ? error.message : 'Something went wrong. Try again.' });
     } finally {
@@ -123,6 +164,7 @@ export default function AccountScreen() {
                       <Button label={photo ? 'Retake Photo' : 'Take Photo'} icon="camera-outline" size="medium" variant="tinted" onPress={() => void choosePhoto('camera')} disabled={busy} style={styles.flex} />
                       <Button label="Choose Photo" icon="images-outline" size="medium" variant="gray" onPress={() => void choosePhoto('library')} disabled={busy} style={styles.flex} />
                     </View>
+                    <Text style={styles.photoHint}>Photo (optional)</Text>
                     {errors.photo ? (
                       <Text style={styles.photoError} accessibilityRole="alert" accessibilityLiveRegion="polite">
                         {errors.photo}
@@ -130,11 +172,22 @@ export default function AccountScreen() {
                     ) : null}
                   </View>
                   <TextField label="Name" value={form.name} onChangeText={set('name')} error={errors.name} placeholder="Full name" autoComplete="name" textContentType="name" autoCapitalize="words" editable={!busy} />
-                  <TextField label="Business (optional)" value={form.business} onChangeText={set('business')} placeholder="Business or firm name" textContentType="organizationName" editable={!busy} />
-                  <TextField label="City (optional)" value={form.city} onChangeText={set('city')} placeholder="City" textContentType="addressCity" editable={!busy} />
                 </>
               )}
-              <TextField label="Mobile number" value={form.phone} onChangeText={set('phone')} error={errors.phone} placeholder="10-digit mobile number" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" editable={!busy} />
+              <TextField
+                label="Mobile number"
+                prefix="+91"
+                value={form.phone}
+                onChangeText={set('phone')}
+                error={errors.phone}
+                placeholder="98765 43210"
+                keyboardType="number-pad"
+                maxLength={11}
+                autoComplete="tel"
+                textContentType="telephoneNumber"
+                accessibilityLabel="Mobile number, 10 digits, after plus 91"
+                editable={!busy}
+              />
               <TextField
                 label="Password"
                 value={form.password}
@@ -150,6 +203,16 @@ export default function AccountScreen() {
                 onSubmitEditing={() => void submit()}
                 editable={!busy}
               />
+              {register && (
+                <>
+                  <Text style={styles.section} accessibilityRole="header">
+                    Your Shop (optional)
+                  </Text>
+                  <TextField label="Shop name (optional)" value={form.business} onChangeText={set('business')} error={errors.business} placeholder="Shop or firm name" textContentType="organizationName" autoCapitalize="words" editable={!busy} />
+                  <TextField label="GSTIN (optional)" value={form.gstin} onChangeText={set('gstin')} error={errors.gstin} placeholder="e.g. 27AAPFU0939F1ZV" autoCapitalize="characters" autoCorrect={false} maxLength={15} editable={!busy} />
+                  <AddressFields value={address} onChange={changeAddress} errors={errors} lineLabel="Shop address" />
+                </>
+              )}
             </View>
 
             <Button label={register ? 'Create Account' : 'Log In'} onPress={() => void submit()} loading={busy} />
@@ -161,7 +224,7 @@ export default function AccountScreen() {
 
             <Text style={styles.footnote}>
               {register
-                ? 'Your photo, name and business go to Vimalnath, so the shop knows who is ordering.'
+                ? 'Only your name, mobile number and a password are needed. A photo and your shop’s details, if you add them, go to Vimalnath so the shop knows who is ordering and where to deliver.'
                 : `Forgot your password? ${settings.phone ? `Call the shop on ${settings.phone}` : 'Call the shop'} and they’ll set a new one.`}
             </Text>
           </View>
@@ -179,6 +242,7 @@ const styles = StyleSheet.create({
   titleBlock: { marginTop: 28, marginBottom: 20 },
   subtitle: { ...type.subheadline, marginTop: 4, color: colors.secondaryLabel },
   fields: { gap: 14, marginTop: 20, marginBottom: 24 },
+  section: { ...type.headline, marginTop: 10 },
   formError: { ...type.footnote, marginTop: 12, color: colors.red, textAlign: 'center' },
   flex: { flex: 1 },
   photoBlock: { alignItems: 'center', gap: 12, marginBottom: 4 },
@@ -186,5 +250,6 @@ const styles = StyleSheet.create({
   photoCircleError: { borderColor: colors.red },
   photoButtons: { flexDirection: 'row', gap: 10, alignSelf: 'stretch' },
   photoError: { ...type.footnote, color: colors.red, textAlign: 'center' },
+  photoHint: { ...type.footnote, color: colors.secondaryLabel, textAlign: 'center' },
   footnote: { ...type.footnote, marginTop: 20, color: colors.secondaryLabel, textAlign: 'center' },
 });

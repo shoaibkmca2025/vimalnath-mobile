@@ -12,7 +12,7 @@ import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { formatInches, formatInchSize, formatInchSizeLH, formatMm, formatSizeLH, inchesToMm, mmToInchParts } from '@/lib/format';
 import { ExportSiteNameSheet } from '@/components/ExportSiteNameSheet';
-import { computeGlassPlan, getSystemRange, parsePanelCount, type GlassPlanResult } from '@/lib/glass-calculator';
+import { asksDoorLength, asksFixLength, computeGlassPlan, getSystemRange, parsePanelCount, planTitle, type GlassPlanResult } from '@/lib/glass-calculator';
 import { buildGlassPlanHtml } from '@/lib/glass-plan-pdf';
 import { SIZE_UNIT_KEY, UNIT_OPTIONS, type LengthUnit } from '@/lib/length-units';
 import { useAppContent } from '@/lib/content-sync';
@@ -26,9 +26,13 @@ const digitsOnly = (text: string) => text.replace(/[^0-9]/g, '');
 type Unit = LengthUnit;
 /** An inch size as read off a tape: whole inches plus sixteenths. */
 type InchSize = { whole: string; sixteenths: number };
-type Dimension = 'width' | 'height';
+/** The opening (or full size), and the door's length for a layout that asks for it (Fix + Door). */
+type Dimension = 'width' | 'height' | 'doorWidth' | 'fixWidth';
+const DIMENSIONS: Dimension[] = ['width', 'height', 'doorWidth', 'fixWidth'];
 
 const EMPTY_INCHES: InchSize = { whole: '', sixteenths: 0 };
+const EMPTY_MM: Record<Dimension, string> = { width: '', height: '', doorWidth: '', fixWidth: '' };
+const EMPTY_IN: Record<Dimension, InchSize> = { width: EMPTY_INCHES, height: EMPTY_INCHES, doorWidth: EMPTY_INCHES, fixWidth: EMPTY_INCHES };
 
 const COLOUR_KEY = 'vimalnath:material-colour';
 /** Profile finishes, as named in the Taiton price list for telescopic kits. */
@@ -54,14 +58,20 @@ export default function GlassCalculatorScreen() {
   const { name, backLabel, fallbackRoute } = useLocalSearchParams<{ name?: string; backLabel?: string; fallbackRoute?: string }>();
   const systemName = name ?? 'Sliding System';
   const panelCount = parsePanelCount(systemName);
+  // e.g. "Shower Enclosure · Door": a shower layout's own name doesn't say which system it is.
+  const title = planTitle(systemName);
   // Vimalnath calls the opening's width its length, in every system.
   const widthLabel = 'Length';
+  // Fix + Door is sized from the full opening and the door's length; the fix takes the rest.
+  const doorSized = asksDoorLength(systemName);
+  // Fix + Door + Fix also asks for one fix's length (the left or the right one); the other fix takes the rest.
+  const fixSized = asksFixLength(systemName);
+  const labelOf = (dimension: Dimension) =>
+    ({ width: widthLabel, height: 'Height', doorWidth: `Door ${widthLabel.toLowerCase()}`, fixWidth: `Fix 1 ${widthLabel.toLowerCase()}` })[dimension];
 
   const [unit, setUnit] = useState<Unit>('mm');
-  const [width, setWidth] = useState('');
-  const [height, setHeight] = useState('');
-  const [widthIn, setWidthIn] = useState<InchSize>(EMPTY_INCHES);
-  const [heightIn, setHeightIn] = useState<InchSize>(EMPTY_INCHES);
+  const [mmValues, setMmValues] = useState(EMPTY_MM);
+  const [inValues, setInValues] = useState(EMPTY_IN);
   const [fractionFor, setFractionFor] = useState<Dimension | null>(null);
   const [result, setResult] = useState<GlassPlanResult | null>(null);
   const [sizeError, setSizeError] = useState<string | null>(null);
@@ -87,19 +97,20 @@ export default function GlassCalculatorScreen() {
       .catch(() => {});
   }, []);
 
-  const widthMm = toMm(unit, width, widthIn);
-  const heightMm = toMm(unit, height, heightIn);
-  const ready = widthMm > 0 && heightMm > 0;
+  const sizeMm = (dimension: Dimension) => toMm(unit, mmValues[dimension], inValues[dimension]);
+  const widthMm = sizeMm('width');
+  const heightMm = sizeMm('height');
+  const doorWidthMm = sizeMm('doorWidth');
+  const fixWidthMm = sizeMm('fixWidth');
+  const ready = widthMm > 0 && heightMm > 0 && (!doorSized || doorWidthMm > 0) && (!fixSized || fixWidthMm > 0);
 
   const changeUnit = (next: Unit) => {
     if (next === unit) return;
     // Carry over what was already typed, converted.
     if (next === 'in') {
-      setWidthIn(toInches(width));
-      setHeightIn(toInches(height));
+      setInValues(Object.fromEntries(DIMENSIONS.map((dimension) => [dimension, toInches(mmValues[dimension])])) as Record<Dimension, InchSize>);
     } else {
-      setWidth(widthMm > 0 ? String(widthMm) : '');
-      setHeight(heightMm > 0 ? String(heightMm) : '');
+      setMmValues(Object.fromEntries(DIMENSIONS.map((dimension) => [dimension, sizeMm(dimension) > 0 ? String(sizeMm(dimension)) : ''])) as Record<Dimension, string>);
     }
     setUnit(next);
     setSizeError(null);
@@ -113,18 +124,22 @@ export default function GlassCalculatorScreen() {
   };
 
   const setInches = (dimension: Dimension, change: Partial<InchSize>) => {
-    const update = (current: InchSize) => ({ ...current, ...change });
-    if (dimension === 'width') setWidthIn(update);
-    else setHeightIn(update);
+    setInValues((current) => ({ ...current, [dimension]: { ...current[dimension], ...change } }));
+    clearOutcome();
+  };
+
+  const setMillimetres = (dimension: Dimension, text: string) => {
+    setMmValues((current) => ({ ...current, [dimension]: digitsOnly(text) }));
     clearOutcome();
   };
 
   const calculate = () => {
-    const outcome = computeGlassPlan(systemName, widthMm, heightMm, panelCount);
+    const outcome = computeGlassPlan(systemName, widthMm, heightMm, panelCount, doorSized ? doorWidthMm : undefined, fixSized ? fixWidthMm : undefined);
     if ('error' in outcome) {
       const range = getSystemRange(systemName);
+      // A door-sized layout's messages already give both units.
       setSizeError(
-        unit === 'in' && range
+        unit === 'in' && range && !doorSized
           ? `${widthLabel} must be ${formatInches(range.minWidth)} – ${formatInches(range.maxWidth)} and height ${formatInches(range.minHeight)} – ${formatInches(range.maxHeight)} for this system (${range.minWidth}–${range.maxWidth} × ${range.minHeight}–${range.maxHeight} mm).`
           : outcome.error.replace(/^Width/, widthLabel),
       );
@@ -143,10 +158,13 @@ export default function GlassCalculatorScreen() {
     setLastName(customer);
     setBusy(mode);
     try {
-      const html = buildGlassPlanHtml({ systemName, customer, result, materialColour: hasColour ? colour : undefined });
+      const html = buildGlassPlanHtml({ systemName: title, customer, result, materialColour: hasColour ? colour : undefined });
       const fileName = pdfNamed(customer);
       // Kept for Saved PDFs (top bar), whichever way it's sent.
-      void rememberPdf({ source: 'cutlist', title: `${customer} · ${systemName}`, detail: `Opening ${formatSizeLH(result.openingWidth, result.openingHeight)}`, fileName, html });
+      const detail = result.doorLength
+        ? `Full ${formatSizeLH(result.openingWidth, result.openingHeight)} · Door L ${result.doorLength} mm`
+        : `Opening ${formatSizeLH(result.openingWidth, result.openingHeight)}`;
+      void rememberPdf({ source: 'cutlist', title: `${customer} · ${title}`, detail, fileName, html });
       if (mode === 'share') {
         await sharePdf(html, fileName, 'Share glass cutting plan');
       } else {
@@ -165,45 +183,65 @@ export default function GlassCalculatorScreen() {
 
   return (
     <Screen
-      title={systemName}
+      title={title}
       subtitle="Glass cutting and material calculator"
       back={{ fallback: (fallbackRoute ?? '/cutlist') as Href, label: backLabel ?? 'Cutlist' }}
       grouped
     >
       <SegmentedControl options={UNIT_OPTIONS} value={unit} onChange={changeUnit} accessibilityLabel="Size unit" style={styles.units} />
 
-      <InsetGroup
-        header={unit === 'mm' ? 'Opening size in mm' : 'Opening size in inches'}
-        footer={ready ? (unit === 'mm' ? `= ${formatInchSizeLH(widthMm, heightMm)}` : `= L ${formatMm(widthMm)} × H ${formatMm(heightMm)}`) : undefined}
-        style={sizeError ? styles.groupWithError : undefined}
-      >
-        {unit === 'mm' ? (
-          <DimensionRow
-            label={widthLabel}
-            value={width}
-            onChangeText={(text) => {
-              setWidth(digitsOnly(text));
-              clearOutcome();
-            }}
-            accessibilityLabel={`Opening ${widthLabel.toLowerCase()} in millimetres`}
-          />
-        ) : (
-          <InchRow label={widthLabel} value={widthIn} onChangeWhole={(whole) => setInches('width', { whole })} onPickFraction={() => setFractionFor('width')} />
-        )}
-        {unit === 'mm' ? (
-          <DimensionRow
-            label="Height"
-            value={height}
-            onChangeText={(text) => {
-              setHeight(digitsOnly(text));
-              clearOutcome();
-            }}
-            accessibilityLabel="Opening height in millimetres"
-          />
-        ) : (
-          <InchRow label="Height" value={heightIn} onChangeWhole={(whole) => setInches('height', { whole })} onPickFraction={() => setFractionFor('height')} />
-        )}
-      </InsetGroup>
+      {(doorSized ? (fixSized ? (['full', 'door', 'fix'] as const) : (['full', 'door'] as const)) : (['opening'] as const)).map((group, index, groups) => {
+        // The door's and the fix's groups ask only a length: they are as tall as the enclosure.
+        const single = group === 'door' || group === 'fix';
+        const dimensions: Dimension[] = group === 'door' ? ['doorWidth'] : group === 'fix' ? ['fixWidth'] : ['width', 'height'];
+        const lengthMm = sizeMm(dimensions[0]!);
+        const heightValueMm = dimensions[1] ? sizeMm(dimensions[1]) : 0;
+        const name = { opening: 'Opening', full: 'Full', door: 'Door', fix: 'Fix 1' }[group];
+        const inUnit = unit === 'mm' ? 'mm' : 'inches';
+        const header = group === 'door' ? `Door length in ${inUnit}` : group === 'fix' ? `Fix 1 length (left or right) in ${inUnit}` : `${name} size in ${inUnit}`;
+        const footer = single
+          ? lengthMm > 0
+            ? `= ${unit === 'mm' ? formatInches(lengthMm) : formatMm(lengthMm)}${group === 'fix' ? ' · Fix 2 takes the rest of the length' : ''}`
+            : group === 'fix'
+              ? 'Fix 2 takes the rest of the length.'
+              : undefined
+          : lengthMm > 0 && heightValueMm > 0
+              ? unit === 'mm'
+                ? `= ${formatInchSizeLH(lengthMm, heightValueMm)}`
+                : `= L ${formatMm(lengthMm)} × H ${formatMm(heightValueMm)}`
+              : undefined;
+        return (
+          <InsetGroup
+            key={group}
+            header={header}
+            footer={footer}
+            style={sizeError && index === groups.length - 1 ? styles.groupWithError : undefined}
+          >
+            {dimensions.map((dimension) => {
+              // The row says only Length or Height: its group says whose.
+              const label = dimension === 'height' ? 'Height' : widthLabel;
+              return unit === 'mm' ? (
+                <DimensionRow
+                  key={dimension}
+                  label={label}
+                  value={mmValues[dimension]}
+                  onChangeText={(text) => setMillimetres(dimension, text)}
+                  accessibilityLabel={`${name} ${label.toLowerCase()} in millimetres`}
+                />
+              ) : (
+                <InchRow
+                  key={dimension}
+                  label={label}
+                  what={name}
+                  value={inValues[dimension]}
+                  onChangeWhole={(whole) => setInches(dimension, { whole })}
+                  onPickFraction={() => setFractionFor(dimension)}
+                />
+              );
+            })}
+          </InsetGroup>
+        );
+      })}
 
       {sizeError && (
         <View style={styles.error} accessibilityRole="alert">
@@ -212,7 +250,20 @@ export default function GlassCalculatorScreen() {
         </View>
       )}
 
-      <Button label="Calculate" onPress={calculate} disabled={!ready} accessibilityHint={ready ? undefined : `Enter the ${widthLabel.toLowerCase()} and height first`} />
+      <Button
+        label="Calculate"
+        onPress={calculate}
+        disabled={!ready}
+        accessibilityHint={
+          ready
+            ? undefined
+            : fixSized
+              ? 'Enter the full size, the door length and one fix’s length first'
+              : doorSized
+                ? 'Enter the full size and the door length first'
+                : `Enter the ${widthLabel.toLowerCase()} and height first`
+        }
+      />
 
       {result && (
         <View style={styles.results}>
@@ -230,17 +281,23 @@ export default function GlassCalculatorScreen() {
           )}
           <SizeCard
             title="Cutting size"
-            value={formatSizeLH(result.cuttingWidth, result.cuttingHeight)}
-            inches={formatInchSizeLH(result.cuttingWidth, result.cuttingHeight)}
-            detail="Per panel"
+            lines={
+              result.panels
+                ? result.panels.map((panel) => ({ name: panel.name, width: panel.cuttingWidth, height: panel.cuttingHeight }))
+                : [{ width: result.cuttingWidth, height: result.cuttingHeight, detail: 'Per panel' }]
+            }
             background={colors.redFill}
+            valueColor={colors.red}
           />
           <SizeCard
             title="Glass size"
-            value={formatSizeLH(result.glassWidth, result.glassHeight)}
-            inches={formatInchSizeLH(result.glassWidth, result.glassHeight)}
-            detail={`Qty: ${result.glassQuantity}`}
+            lines={
+              result.panels
+                ? result.panels.map((panel) => ({ name: panel.name, width: panel.glassWidth, height: panel.glassHeight, detail: `Qty: ${panel.quantity}` }))
+                : [{ width: result.glassWidth, height: result.glassHeight, detail: `Qty: ${result.glassQuantity}` }]
+            }
             background={colors.tintFill}
+            valueColor={colors.tint}
           />
 
           {hasColour && (
@@ -317,8 +374,8 @@ export default function GlassCalculatorScreen() {
 
       <FractionSheet
         visible={fractionFor !== null}
-        title={fractionFor === 'height' ? 'Height fraction' : `${widthLabel} fraction`}
-        sixteenths={fractionFor === 'height' ? heightIn.sixteenths : widthIn.sixteenths}
+        title={fractionFor ? `${labelOf(fractionFor)} fraction` : ''}
+        sixteenths={fractionFor ? inValues[fractionFor].sixteenths : 0}
         onPick={(sixteenths) => {
           if (fractionFor) setInches(fractionFor, { sixteenths });
           setFractionFor(null);
@@ -335,7 +392,7 @@ function MaterialRow({ item, image }: { item: GlassPlanResult['materials'][numbe
     <View style={styles.materialRow} accessible accessibilityLabel={`${item.label}, ${item.value}${item.note ? `, ${item.note}` : ''}`}>
       <View style={styles.materialPhoto}>
         {/* Memory only: a photo replaced under the same name must not come back from the disk cache. */}
-        <Image source={image} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory" transition={120} accessibilityIgnoresInvertColors />
+        <Image source={image} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory" accessibilityIgnoresInvertColors />
       </View>
       <View style={styles.materialText}>
         <Text style={type.body}>{item.label}</Text>
@@ -346,20 +403,67 @@ function MaterialRow({ item, image }: { item: GlassPlanResult['materials'][numbe
   );
 }
 
-/** Headline result on a tinted background; the title, not the color, says what the size is. */
-function SizeCard({ title, value, inches, detail, background }: { title: string; value: string; inches: string; detail: string; background: string }) {
+/** One size on a SizeCard; `name` says whose when a plan has panels of different sizes (Fix, Door). */
+type SizeLine = { name?: string; width: number; height: number; detail?: string };
+
+/**
+ * Headline result on a tinted background; the title, not the color, says what the size is. `valueColor` colours the
+ * size itself, as in the PDF: red for the cutting size, blue for the glass size.
+ */
+function SizeCard({ title, lines, background, valueColor }: { title: string; lines: SizeLine[]; background: string; valueColor?: string }) {
   return (
-    <View style={[styles.sizeCard, { backgroundColor: background }]} accessible accessibilityLabel={`${title}, ${value}, ${inches.replace(/″/g, ' inches')}, ${detail}`}>
+    <View style={[styles.sizeCard, { backgroundColor: background }]}>
       <Text style={styles.sizeTitle}>{title}</Text>
-      <Text style={styles.sizeValue}>{value}</Text>
-      <Text style={styles.sizeInches}>{inches}</Text>
-      <Text style={type.subheadline}>{detail}</Text>
+      {lines.map((line, index) => {
+        const value = formatSizeLH(line.width, line.height);
+        const inches = formatInchSizeLH(line.width, line.height);
+        const spoken = [title, line.name, value, inches.replace(/″/g, ' inches'), line.detail].filter(Boolean).join(', ');
+        const colour = valueColor ? { color: valueColor } : null;
+        return (
+          <View key={line.name ?? index} style={index > 0 ? styles.sizeLineGap : undefined} accessible accessibilityLabel={spoken}>
+            {line.name ? <Text style={styles.sizeName}>{line.name}</Text> : null}
+            {/* L over the length and H over the height, each with its inches underneath. */}
+            <View style={styles.sizeRow}>
+              <View>
+                <Text style={styles.sizeAxis}>L</Text>
+                <Text style={[styles.sizeValue, colour]}>{line.width}</Text>
+                <Text style={styles.sizeInches}>{formatInches(line.width)}</Text>
+              </View>
+              <View>
+                <Text style={styles.sizeAxis}> </Text>
+                <Text style={[styles.sizeValue, colour]}>×</Text>
+              </View>
+              <View>
+                <Text style={styles.sizeAxis}>H</Text>
+                <Text style={[styles.sizeValue, colour]}>
+                  {line.height}
+                  <Text style={styles.sizeUnit}> mm</Text>
+                </Text>
+                <Text style={styles.sizeInches}>{formatInches(line.height)}</Text>
+              </View>
+            </View>
+            {line.detail ? <Text style={type.subheadline}>{line.detail}</Text> : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
 
-/** Inch entry as read off a tape: whole inches typed, the fraction picked in sixteenths. */
-function InchRow({ label, value, onChangeWhole, onPickFraction }: { label: string; value: InchSize; onChangeWhole: (whole: string) => void; onPickFraction: () => void }) {
+/** Inch entry as read off a tape: whole inches typed, the fraction picked in sixteenths. `what` is whose size. */
+function InchRow({
+  label,
+  what,
+  value,
+  onChangeWhole,
+  onPickFraction,
+}: {
+  label: string;
+  what: string;
+  value: InchSize;
+  onChangeWhole: (whole: string) => void;
+  onPickFraction: () => void;
+}) {
   return (
     <View style={styles.fieldRow}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -371,10 +475,10 @@ function InchRow({ label, value, onChangeWhole, onPickFraction }: { label: strin
         selectionColor={colors.tint}
         keyboardType="number-pad"
         returnKeyType="done"
-        accessibilityLabel={`Opening ${label.toLowerCase()}, whole inches`}
+        accessibilityLabel={`${what} ${label.toLowerCase()}, whole inches`}
         style={styles.fieldInput}
       />
-      <FractionButton sixteenths={value.sixteenths} onPress={onPickFraction} accessibilityLabel={`${label} fraction`} />
+      <FractionButton sixteenths={value.sixteenths} onPress={onPickFraction} accessibilityLabel={`${what} ${label.toLowerCase()} fraction`} />
       <Text style={styles.unit}>in</Text>
     </View>
   );
@@ -425,6 +529,11 @@ const styles = StyleSheet.create({
   noticeText: { ...type.subheadline, flex: 1, fontWeight: '600', color: colors.tint },
   sizeCard: { marginBottom: 12, paddingHorizontal: 16, paddingVertical: 14, borderRadius: radius.md },
   sizeTitle: { ...type.subheadline, fontWeight: '600' },
+  sizeName: { ...type.headline, marginTop: 6 },
+  sizeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, marginTop: 4 },
+  sizeAxis: { ...type.footnote, fontWeight: '700', color: colors.secondaryLabel },
+  sizeUnit: { ...type.headline },
+  sizeLineGap: { marginTop: 8, paddingTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
   sizeValue: { ...type.title2, marginTop: 2, ...tabularNums },
   sizeInches: { ...type.headline, marginBottom: 2, color: colors.secondaryLabel, ...tabularNums },
   materials: { marginTop: 16 },

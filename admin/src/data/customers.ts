@@ -26,6 +26,8 @@ export type CustomerRecord = {
   pincode: string;
   /** Whole rupees the customer may owe; null or missing: no limit. Set by the Owner or the Accountant. */
   creditLimit?: number | null;
+  /** The billing format this customer's bills print in (a tax invoice format); missing: the shop's default. */
+  invoiceTemplateId?: string | null;
 };
 
 export type DuplicatePair = { keep: CustomerRecord; merge: CustomerRecord; reason: string };
