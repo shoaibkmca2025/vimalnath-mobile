@@ -585,6 +585,33 @@ export function orderAdminRoutes(sql: Sql) {
     return c.json({ orders: await orders(sql`o.id = ${id}`, !inventory(role)) });
   });
 
+  // How many of a line go out, before delivery: short stock, or the customer asked for more or fewer. Delivery takes
+  // this many from stock, and the tax invoice (from the approved estimate, or the order) bills this many. Not once the
+  // order has a draft or posted invoice, whose lines would no longer match; the line's pick tick starts again.
+  admin.put('/:id/lines/:position/qty', office, jsonBody(z.object({ qty: z.number('Enter the quantity.').int('Enter whole items.').min(1, 'Enter 1 or more; to send none, cancel the order.').max(100000, 'Enter 1,00,000 or fewer.') })), async (c) => {
+    const id = parse(OrderIds.element, c.req.param('id'));
+    const position = parse(z.coerce.number().int().min(0).max(1000), c.req.param('position'));
+    const { qty } = c.req.valid('json');
+    await sql.begin(async (tx) => {
+      const [order] = await tx`select id, number, status, total, bill_amount, device_id, client_order_id, source from orders where id = ${id} for update`;
+      if (!order) throw new HTTPException(404, { message: 'That order does not exist.' });
+      if (!['placed', 'confirmed', 'packed', 'dispatched'].includes(order.status))
+        throw new HTTPException(409, { message: order.status === 'delivered' ? `${order.number} is delivered: a return or credit note changes it now.` : `${order.number} is ${order.status}, so its quantities can’t change.` });
+      const [invoice] = await tx`select number from sales_invoices where order_id = ${id} and status <> 'cancelled' and return_id is null`;
+      if (invoice) throw new HTTPException(409, { message: invoice.number ? `Tax invoice ${invoice.number} fixes the quantities. Cancel it to change them.` : 'This order has a draft tax invoice. Delete the draft, change the quantity, then make it again.' });
+      const [line] = await tx`select qty from order_lines where order_id = ${id} and position = ${position}`;
+      if (!line) throw new HTTPException(404, { message: 'That line isn’t on the order.' });
+      if (line.qty === qty) return;
+      await tx`update order_lines set qty = ${qty}, picked_at = null, picked_by = null where order_id = ${id} and position = ${position}`;
+      const [{ total }] = (await tx`update orders set total = (select coalesce(sum(coalesce(mrp, 0) * qty), 0) from order_lines where order_id = ${id}) where id = ${id} returning total`) as unknown as [{ total: number }];
+      // The customer hears the new bill (a bill staff set by hand stays what they set).
+      const bill = (order.bill_amount as number | null) ?? total;
+      if (bill !== ((order.bill_amount as number | null) ?? order.total))
+        await notifyCustomer(tx, order.device_id, 'order_updated', { number: order.number, total: inr(bill) }, orderLink(order as unknown as Parameters<typeof orderLink>[0]), `order_updated:${id}:${bill}`, id);
+    });
+    return c.json({ orders: await orders(sql`o.id = ${id}`) });
+  });
+
   // The pick list: a line ticked as the inventory team picks it (who and when), or unticked. Only while the order is
   // being packed. The office sees the ticks but doesn't tick.
   admin.put('/:id/lines/:position/picked', only('owner', 'inventory'), jsonBody(z.object({ picked: z.boolean() })), async (c) => {

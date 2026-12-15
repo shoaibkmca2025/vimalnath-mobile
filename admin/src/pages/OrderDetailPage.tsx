@@ -85,6 +85,8 @@ export default function OrderDetailPage() {
     );
 
   const by = () => readSession()?.name ?? 'Admin';
+  // Quantities going out can change until delivery (the office's); delivery and the tax invoice follow them.
+  const changesQty = movesOrders(readSession()?.role) && ['placed', 'confirmed', 'packed', 'dispatched'].includes(order.status);
   // Cancelling an order, and bringing a cancelled one back, are the Owner's.
   const owner = readSession()?.role === 'owner';
 
@@ -247,7 +249,7 @@ export default function OrderDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {order.lines.map((line) => {
+                  {order.lines.map((line, position) => {
                     const product = products.get(line.productId);
                     const page = product?.catalogPage;
                     return (
@@ -286,7 +288,9 @@ export default function OrderDetailPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="is-num">{formatNumber(line.qty)}</td>
+                        <td className="is-num">
+                          {changesQty ? <QtyCell order={order} position={position} line={line} /> : formatNumber(line.qty)}
+                        </td>
                         <td className="is-num">{line.mrp === undefined ? '—' : formatINR(line.mrp)}</td>
                         <td className="is-num">
                           {line.mrp === undefined ? (
@@ -634,5 +638,52 @@ function DeliveryCard({ delivery }: { delivery: OrderDelivery }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/**
+ * A line's quantity, changed before delivery: saved when the field is left or Enter is pressed. The server refuses it
+ * once the order has a tax invoice, and the field goes back to what is saved.
+ */
+function QtyCell({ order, position, line }: { order: Order; position: number; line: Order['lines'][number] }) {
+  const { send } = useData();
+  const [value, setValue] = useState(String(line.qty));
+  const [saved, setSaved] = useState(line.qty);
+  const [saving, setSaving] = useState(false);
+  if (saved !== line.qty) {
+    setSaved(line.qty);
+    setValue(String(line.qty));
+  }
+  const commit = async () => {
+    const qty = Number(value);
+    if (!Number.isInteger(qty) || qty < 1) return setValue(String(line.qty));
+    if (qty === line.qty) return;
+    setSaving(true);
+    const ok = await send(`/orders/${order.id}/lines/${position}/qty`, 'PUT', { qty }, { area: 'orders', summary: `Changed ${line.optionCode ?? line.code} on ${order.number} from ${line.qty} to ${qty}`, to: `/orders/${order.id}` });
+    setSaving(false);
+    if (!ok) setValue(String(line.qty));
+  };
+  return (
+    <input
+      className="input num"
+      type="number"
+      inputMode="numeric"
+      min={1}
+      step={1}
+      value={value}
+      disabled={saving}
+      aria-label={`Quantity of ${line.name}${line.option ? ` ${line.option}` : ''}`}
+      title="Change the quantity going out; Enter saves"
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => void commit()}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') {
+          setValue(String(line.qty));
+          event.currentTarget.blur();
+        }
+      }}
+      style={{ width: 76, textAlign: 'right' }}
+    />
   );
 }
