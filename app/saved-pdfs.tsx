@@ -20,10 +20,11 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'cutlist', label: 'Cutlist' },
   { value: 'optimizer', label: 'Optimizer' },
+  { value: 'invoice', label: 'Invoices' },
 ];
 
-const SOURCE_ICON = { cutlist: 'cut', optimizer: 'calculator' } as const;
-const SOURCE_NAME = { cutlist: 'Cutlist', optimizer: 'Optimizer' };
+const SOURCE_ICON = { cutlist: 'cut', optimizer: 'calculator', invoice: 'receipt-outline' } as const;
+const SOURCE_NAME = { cutlist: 'Cutlist', optimizer: 'Optimizer', invoice: 'My Orders' };
 
 /** "18 Nov 2026, 3:42 pm" */
 const formatWhen = (iso: string) =>
@@ -71,7 +72,7 @@ export default function SavedPdfsScreen() {
     });
 
   return (
-    <Screen title="Saved PDFs" subtitle="From the Cutlist and the Optimizer" back={{ fallback: '/', label: 'Back' }} trailing={<CartButton />} grouped>
+    <Screen title="Saved PDFs" subtitle="From the Cutlist, the Optimizer and My Orders" back={{ fallback: '/', label: 'Back' }} trailing={<CartButton />} grouped>
       <SegmentedControl options={FILTERS} value={filter} onChange={setFilter} accessibilityLabel="Show PDFs from" style={styles.filter} />
 
       {pdfs === null ? (
@@ -85,7 +86,9 @@ export default function SavedPdfsScreen() {
               ? 'PDFs you export from the Bar Optimizer will appear here.'
               : filter === 'cutlist'
                 ? 'PDFs you share or save from the Cutlist calculator will appear here.'
-                : 'PDFs you share or save from the Cutlist calculator and the Bar Optimizer will appear here.'
+                : filter === 'invoice'
+                  ? 'Tax invoices and estimates you open from My Orders will appear here.'
+                  : 'PDFs from the Cutlist calculator, the Bar Optimizer and My Orders will appear here.'
           }
         />
       ) : (

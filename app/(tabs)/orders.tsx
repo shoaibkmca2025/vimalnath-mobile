@@ -7,12 +7,21 @@ import { EmptyState } from '@/components/EmptyState';
 import { InsetGroup } from '@/components/InsetGroup';
 import { Screen } from '@/components/Screen';
 import { formatINR } from '@/data/shop';
-import { syncAdmin, useShopOrders, useShopRequests } from '@/lib/admin-sync';
+import { syncAdmin, useShopOrders, useShopRequests, type OrderBilling } from '@/lib/admin-sync';
 import { formatOrderDate } from '@/lib/format';
 import { useOrders } from '@/providers/OrdersProvider';
 import { colors, tabularNums, type } from '@/theme';
 
-type Row = { key: string; number: string; customer: string; total: number; createdAt: string; status: string; items: number; fromShop: boolean; open: () => void };
+type Row = { key: string; number: string; customer: string; total: number; createdAt: string; status: string; items: number; fromShop: boolean; bill?: string; open: () => void };
+
+/** "Invoice VSC-26-27-413 · Partially paid": the order's bill once the shop has made one, for the list. */
+function billLine(billing: OrderBilling | null | undefined) {
+  if (!billing) return undefined;
+  const left = billing.bill - billing.paid;
+  const paid = billing.bill > 0 && left <= 0 ? 'Paid' : billing.paid > 0 ? 'Partially paid' : billing.invoice ? 'Unpaid' : '';
+  const document = billing.invoice ? `Invoice ${billing.invoice.number}` : billing.estimate ? `Estimate ${billing.estimate.number}` : '';
+  return [document, paid].filter(Boolean).join(' · ') || undefined;
+}
 
 export default function OrdersScreen() {
   const { orders } = useOrders();
@@ -43,6 +52,9 @@ export default function OrdersScreen() {
         status: remote?.status ?? order.status,
         items: order.lines.reduce((sum, line) => sum + line.qty, 0),
         fromShop: false,
+        // Once invoiced, the invoice's total (after discounts and GST) is what's owed, not the MRP total.
+        ...(remote?.billing?.invoice ? { total: remote.billing.invoice.total } : null),
+        bill: billLine(remote?.billing),
         open: () => router.push({ pathname: '/order/[id]', params: { id: order.id } }),
       };
     }),
@@ -57,6 +69,8 @@ export default function OrdersScreen() {
         status: order.status,
         items: order.details.lines.reduce((sum, line) => sum + line.qty, 0),
         fromShop: true,
+        ...(order.billing?.invoice ? { total: order.billing.invoice.total } : null),
+        bill: billLine(order.billing),
         open: () => openShopOrder(order.id),
       })),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -119,7 +133,7 @@ export default function OrdersScreen() {
               key={row.key}
               onPress={row.open}
               accessibilityRole="button"
-              accessibilityLabel={`Order ${row.number} for ${row.customer}, ${formatINR(row.total)}, ${row.status}, ${formatOrderDate(row.createdAt)}`}
+              accessibilityLabel={`Order ${row.number} for ${row.customer}, ${formatINR(row.total)}, ${row.status}, ${formatOrderDate(row.createdAt)}${row.bill ? `, ${row.bill}` : ''}`}
               style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
             >
               <View style={styles.icon}>
@@ -138,6 +152,11 @@ export default function OrdersScreen() {
                 <Text style={styles.meta} numberOfLines={1}>
                   {row.status} · {formatOrderDate(row.createdAt)} · {row.items} item{row.items === 1 ? '' : 's'}
                 </Text>
+                {row.bill ? (
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {row.bill}
+                  </Text>
+                ) : null}
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.tertiaryLabel} />
             </Pressable>

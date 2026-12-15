@@ -5,11 +5,11 @@ import { Platform } from 'react-native';
 import { renderPdfToFile } from '@/lib/pdf-export';
 
 /**
- * Every PDF made from the Cutlist calculator or the Bar Optimizer is kept here: as a PDF file in the
- * app's own storage (opened in the app's PDF viewer), plus its HTML, which the web version prints and
- * which rebuilds the file if it's ever missing.
+ * Every PDF made from the Cutlist calculator or the Bar Optimizer, and every tax invoice or estimate opened from My
+ * Orders, is kept here: as a PDF file in the app's own storage (opened in the app's PDF viewer), plus its HTML, which the
+ * web version prints and which rebuilds the file if it's ever missing.
  */
-export type SavedPdfSource = 'cutlist' | 'optimizer';
+export type SavedPdfSource = 'cutlist' | 'optimizer' | 'invoice';
 
 export type SavedPdf = {
   id: string;
@@ -22,6 +22,8 @@ export type SavedPdf = {
   html: string;
   /** The stored PDF file (native only). */
   file?: string;
+  /** One copy per key: an invoice opened again replaces its earlier copy (e.g. "invoice:41"). */
+  key?: string;
 };
 
 const KEY = 'vimalnath:saved-pdfs';
@@ -64,7 +66,8 @@ async function storeFile(id: string, html: string): Promise<string> {
   return target.uri;
 }
 
-export async function rememberPdf(pdf: Omit<SavedPdf, 'id' | 'createdAt' | 'file'>): Promise<void> {
+/** Keeps a PDF and gives back its id, for the viewer. An entry with the same key is replaced. */
+export async function rememberPdf(pdf: Omit<SavedPdf, 'id' | 'createdAt' | 'file'>): Promise<string> {
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`;
   let file: string | undefined;
@@ -77,9 +80,12 @@ export async function rememberPdf(pdf: Omit<SavedPdf, 'id' | 'createdAt' | 'file
   }
   const entry: SavedPdf = { ...pdf, id, createdAt: now.toISOString(), file };
   const list = await listSavedPdfs();
-  const kept = [entry, ...list];
+  const replaced = pdf.key ? list.filter((item) => item.key === pdf.key) : [];
+  replaced.forEach(deleteFile);
+  const kept = [entry, ...list.filter((item) => !replaced.includes(item))];
   kept.slice(LIMIT).forEach(deleteFile);
   await AsyncStorage.setItem(KEY, JSON.stringify(kept.slice(0, LIMIT)));
+  return id;
 }
 
 /** The URI of the entry's PDF file, rebuilding the file from its HTML if it's missing (native only). */

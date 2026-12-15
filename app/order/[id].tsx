@@ -6,6 +6,7 @@ import { addressLine } from '@/components/AddressFields';
 import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/EmptyState';
 import { InsetGroup, ValueRow } from '@/components/InsetGroup';
+import { OrderBill } from '@/components/OrderBill';
 import { Screen } from '@/components/Screen';
 import { findShopProduct, formatINR } from '@/data/shop';
 import { useShopOrders } from '@/lib/admin-sync';
@@ -122,6 +123,8 @@ export default function OrderScreen() {
       {/* Say so instead of leaving the customer to wonder why there's no shop number yet. */}
       {!shop && <Text style={styles.notSent}>Sending to the shop. Its order number and progress show here once it arrives.</Text>}
 
+      <OrderBill central={shop} />
+
       <InsetGroup header="Items">
         {order.lines.map((line, index) => {
           const total = orderLineTotal(line);
@@ -148,7 +151,7 @@ export default function OrderScreen() {
       </InsetGroup>
 
       <View style={styles.actions}>
-        <Button label="Share PDF" icon="share-outline" loading={sharing} loadingLabel="Creating PDF…" onPress={share} />
+        <Button label="Share Order PDF" icon="share-outline" variant={shop?.billing?.invoice ? 'gray' : 'filled'} loading={sharing} loadingLabel="Creating PDF…" onPress={share} />
         <Button label="Reorder" icon="refresh-outline" variant="gray" onPress={reorder} />
         <Button label="Delete Order" icon="trash-outline" variant="gray" destructive onPress={remove} />
       </View>

@@ -6,6 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/EmptyState';
 import { InsetGroup, ValueRow } from '@/components/InsetGroup';
+import { OrderBill } from '@/components/OrderBill';
 import { Screen } from '@/components/Screen';
 import { formatINR } from '@/data/shop';
 import { respondToShopOrder, useShopRequests } from '@/lib/admin-sync';
@@ -90,6 +91,8 @@ export default function ShopOrderScreen() {
         </InsetGroup>
       ) : null}
 
+      <OrderBill central={order} />
+
       <InsetGroup header="Items">
         {details.lines.map((line, index) => (
           <View key={`${line.productId}-${index}`} style={styles.line}>
@@ -118,7 +121,7 @@ export default function ShopOrderScreen() {
             <Button label="Decline" icon="close-circle-outline" variant="gray" destructive loading={busy === 'decline'} loadingLabel="Declining…" disabled={busy !== null} onPress={decline} />
           </>
         ) : null}
-        <Button label="Share PDF" icon="share-outline" variant={waiting ? 'plain' : 'filled'} loading={busy === 'share'} loadingLabel="Creating PDF…" disabled={busy !== null} onPress={share} />
+        <Button label="Share Order PDF" icon="share-outline" variant={waiting ? 'plain' : order.billing?.invoice ? 'gray' : 'filled'} loading={busy === 'share'} loadingLabel="Creating PDF…" disabled={busy !== null} onPress={share} />
         {!waiting && <Button label="Back to Orders" variant="gray" onPress={() => router.navigate('/orders')} />}
       </View>
     </Screen>

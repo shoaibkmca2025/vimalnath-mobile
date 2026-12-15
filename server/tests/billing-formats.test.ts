@@ -387,4 +387,18 @@ test('formats on documents: a customer’s own format, the reference boxes it hi
   assert.equal(proforma.title, 'Proforma Invoice');
   const notOnInvoice = await invoiceDocument(sql, Number(plain.id), 'invoice', Number(estimateFormat.id));
   assert.ok(notOnInvoice.html.includes('<h1>TAX INVOICE</h1>'));
+
+  // A posted bill changes format (a look, never a figure), and its history says so; only an invoice format will do.
+  const wholesaleId = Number(formats.find((one) => one.name === 'Wholesale Invoice')!.id);
+  assert.equal((await refused(owner, `/v1/admin/billing/invoices/${plain.id}/format`, { templateId: Number(estimateFormat.id) }, 400)).field, 'templateId');
+  const changed = (await ok<{ invoices: (Invoice & { templateId?: string })[] }>(owner, `/v1/admin/billing/invoices/${plain.id}/format`, { templateId: wholesaleId })).invoices[0]!;
+  assert.equal(changed.templateId, String(wholesaleId));
+  assert.equal(changed.total, plain.total);
+  const [history] = await sql`select note from invoice_events where invoice_id = ${plain.id} and kind = 'format'`;
+  assert.match(history!.note as string, /Wholesale Invoice \(was|Wholesale Invoice/);
+  assert.ok((await invoiceDocument(sql, Number(plain.id))).html.includes('Disc. Amt'));
+  // A quotation takes only an estimate format; the list filters to one order's estimates.
+  assert.equal((await refused(owner, `/v1/admin/billing/quotations/${quote.id}/format`, { templateId: wholesaleId }, 400)).field, 'templateId');
+  await ok(owner, `/v1/admin/billing/quotations/${quote.id}/format`, { templateId: Number(estimateFormat.id) });
+  assert.deepEqual((await ok<Quote[]>(owner, '/v1/admin/billing/quotations?orderId=999999', undefined, 'GET')) as unknown as Quote[], []);
 });

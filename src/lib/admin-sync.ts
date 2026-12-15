@@ -36,7 +36,25 @@ export type CentralOrder = {
   /** 'admin' for an order the shop sent for the customer to confirm. */
   source?: 'app' | 'admin';
   details?: ShopOrderDetails | null;
+  /** The order's bill from the shop; missing from shop servers from before invoices reached the app. */
+  billing?: OrderBilling | null;
 };
+/**
+ * An order's bill as the shop keeps it: its tax invoice once issued (the same one the shop has), an estimate the shop sent,
+ * what is paid and still owed, and when it falls due. Days are YYYY-MM-DD.
+ */
+export type OrderBilling = {
+  bill: number;
+  paid: number;
+  terms?: 'cash' | 'credit';
+  deliveredAt?: string;
+  due?: string;
+  receivedConfirmedAt?: string;
+  invoice?: { id: string; number: string; date: string; total: number };
+  estimate?: { id: string; number: string; date: string; total: number; status: 'sent' | 'accepted' | 'converted'; validUntil?: string };
+};
+/** A tax invoice or estimate as the shop's page, for the app to view, keep and share as a PDF. */
+export type ShopDocument = { html: string; number: string; title: string; fileName: string; total: number };
 export type SyncStatus = {
   connection: AdminConnection;
   connected: boolean;
@@ -457,6 +475,17 @@ export async function respondToShopOrder(id: string, decision: 'confirm' | 'decl
   if (!connection.enabled) throw new Error('Log in first.');
   const result = await request<{ orders: CentralOrder[] }>({ ...connection }, `orders/${encodeURIComponent(id)}/respond`, { decision });
   publish({ connected: true, centralOrders: result.orders, error: undefined, lastSyncedAt: new Date().toISOString() });
+}
+
+/** The shop's page for one of this customer's tax invoices or estimates: the very document the shop keeps. */
+export async function fetchShopDocument(kind: 'invoice' | 'estimate', id: string): Promise<ShopDocument> {
+  return request<ShopDocument>(await linked(), `documents/${kind}/${encodeURIComponent(id)}`);
+}
+
+/** Tells the shop a delivered order arrived; the order list then shows it confirmed. */
+export async function confirmOrderReceived(id: string): Promise<void> {
+  await request(await linked(), `orders/${encodeURIComponent(id)}/received`, {});
+  await syncAdmin().catch(() => {});
 }
 
 export type FeedbackKind = 'feedback' | 'problem' | 'suggestion';

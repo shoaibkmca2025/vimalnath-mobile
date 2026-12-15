@@ -154,7 +154,7 @@ const phoneOrders = async (sql: Sql, deviceId: number) => {
   return sql`
   select o.id::text as id, o.number, initcap(o.status) as status, o.client_order_id as "mobileOrderId", o.client_event_id as "mobileEventId", o.source,
     coalesce((select json_agg(json_build_object('status', initcap(e.status), 'at', e.at) order by e.at) from order_events e where e.order_id = o.id), '[]') as history,
-    case when o.status not in ('requested', 'declined') then json_strip_nulls(json_build_object(
+    case when o.status not in ('requested', 'declined', 'cancelled') then json_strip_nulls(json_build_object(
       'bill', coalesce(o.bill_amount, o.total)::float8,
       'paid', (select coalesce(sum(p.amount), 0) from order_payments p where p.order_id = o.id)::float8,
       'terms', o.payment_terms,
