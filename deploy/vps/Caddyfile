@@ -6,11 +6,14 @@
 		reverse_proxy api:3000
 	}
 	handle {
+		# No other site may show the admin inside its own page and trick staff into clicking.
+		header X-Frame-Options SAMEORIGIN
 		reverse_proxy admin:80
 	}
 }
 
 {$APP_HOST} {
 	encode zstd gzip
+	header X-Frame-Options SAMEORIGIN
 	reverse_proxy app:80
 }

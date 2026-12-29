@@ -38,7 +38,7 @@ export function useLogOut() {
   const confirmDeleteAccount = () =>
     confirmDestructive(
       'Delete your account?',
-      'Your name, phone number, email, addresses, photo and notifications are deleted, and you’re logged out on every phone. This can’t be undone. The shop keeps your past orders and bills, without your details, as tax law requires.',
+      'Your name, phone number, email, addresses, photo and notifications are deleted, and you’re logged out on every phone. This can’t be undone. The shop keeps your past orders without your details, once they’re finished and paid. Tax invoices keep the details printed on them.',
       'Delete Account',
       () => leave(deleteAccount, 'Your account is deleted.'),
     );

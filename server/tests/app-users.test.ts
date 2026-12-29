@@ -5,6 +5,7 @@ import type postgres from 'postgres';
 
 import { createApp } from '../src/app.ts';
 import { appRoutes, appUserAdminRoutes } from '../src/app-users.ts';
+import { clearDeletedAccounts } from '../src/deletion.ts';
 import { migrate } from '../src/migrate.ts';
 import { adminRoutes, issuePasswordLink } from '../src/staff.ts';
 import { needsDatabase as skip, testDatabase } from './test-db.ts';
@@ -263,6 +264,54 @@ test('delete account: personal details, sign-ins, phones and addresses go; order
       (select count(*) from orders where device_id = ${id})::int as orders`;
   assert.deepEqual(left, { addresses: 0, phones: 0, sessions: 0, orders: 1 }, 'the order stays, for the shop’s tax records');
   assert.equal((await send('/v1/app/register', 'POST', { name: 'Back Again', phone: mobile, password: PHONE_PASSWORD })).status, 201, 'the number is free again');
+});
+
+test('delete account: the shop’s records lose the customer’s details once an order is finished and paid; tax invoices keep theirs', { skip }, async () => {
+  const { id, phone } = await customer('Asha Mirrors');
+  const { id: other, phone: otherPhone } = await customer('Asha Mirrors');
+  for (const [send, name] of [[phone, 'a'], [phone, 'b'], [otherPhone, 'c']] as const)
+    assert.equal((await send('/orders', { eventId: `order:clear:${name}`, order: { ...order(name), customer: 'Asha Mirrors', phone: '98220 12345', notes: 'Call Asha' } })).status, 200);
+  const [done, open] = (await sql`select id, number from orders where device_id = ${id} order by id`) as unknown as { id: number; number: string }[];
+  const [others] = await sql`select id, number from orders where device_id = ${other}`;
+  await sql`update orders set delivery = '{"receiverName":"Asha"}', delivery_receiver_name = 'Asha', delivery_contact = '98220 12345', internal_note = 'Asha pays late', total = 900 where device_id in (${id}, ${other})`;
+  await sql`update orders set status = 'delivered', bill_amount = 900 where id = ${done!.id}`;
+  await sql`insert into order_payments (order_id, amount, method, paid_on, by) values (${done!.id}, 900, 'cash', current_date, 'Test')`;
+  await sql`insert into sales_invoices (order_id, invoice_date, customer_name, billing_address, created_by, status, number, financial_year) values (${done!.id}, current_date, 'Asha Mirrors', 'Nashik', 'Test', 'posted', 'T-1', '26-27')`;
+  const [record] = await sql`select customer_id as id from app_devices where id = ${id}`;
+  await sql`update customers set phone = '98220 12345', gstin = '27ABCDE1234F1Z5', tags = '{vip}' where id = ${record!.id}`;
+  await sql`insert into quotations (number, financial_year, quote_date, customer_id, customer_name, customer_phone, order_id, kind, details, created_by) values ('Q-1', '26-27', current_date, ${record!.id}, 'Asha Mirrors', '98220 12345', ${done!.id}, 'estimate', '{"buyerPhone":"98220 12345"}', 'Test')`;
+  const copy = (number: string) => sql.json([{ number, customer: 'Asha Mirrors', phone: '98220 12345' }]);
+  await sql`insert into activity_log (by, area, summary, to_path, after) values ('Test', 'orders', 'Marked 2 orders delivered', '/orders', ${copy(done!.number)}), ('Test', 'orders', 'Marked 2 orders packed', '/orders', ${copy(others!.number as string)})`;
+
+  assert.equal((await send(`/v1/admin/app-users/${id}/account`, 'DELETE', undefined, await staff('owner'))).status, 200);
+
+  const kept = async (orderId: number) => (await sql`select customer, phone, notes, internal_note, delivery, delivery_receiver_name, delivery_contact from orders where id = ${orderId}`)[0];
+  const cleared = { customer: 'Deleted account', phone: '', notes: '', internal_note: null, delivery: null, delivery_receiver_name: '', delivery_contact: '' };
+  const untouched = { customer: 'Asha Mirrors', phone: '98220 12345', notes: 'Call Asha', internal_note: 'Asha pays late', delivery: { receiverName: 'Asha' }, delivery_receiver_name: 'Asha', delivery_contact: '98220 12345' };
+  const customerRecord = async () => (await sql`select name, phone, gstin, tags from customers where id = ${record!.id}`)[0];
+  assert.deepEqual(await kept(done!.id), cleared);
+  assert.deepEqual(await kept(open!.id), untouched, 'the shop can still deliver an open order');
+  assert.equal((await customerRecord())!.name, 'Asha Mirrors');
+  assert.deepEqual((await sql`select customer_name, billing_address from sales_invoices where number = 'T-1'`)[0], { customer_name: 'Asha Mirrors', billing_address: 'Nashik' });
+  assert.deepEqual((await sql`select customer_name, customer_phone, details from quotations where number = 'Q-1'`)[0], { customer_name: 'Deleted account', customer_phone: '', details: {} });
+  const history = await sql`select summary, after from activity_log where to_path = '/orders' or to_path = ${`/orders/${done!.id}`} order by id`;
+  assert.deepEqual(history.map((row) => [row.summary, row.after === null]), [
+    [`Order ${done!.number} placed in the app for Deleted account`, true],
+    ['Marked 2 orders delivered', true],
+    ['Marked 2 orders packed', false],
+  ]);
+  const alerts = async (orderId: number) => (await sql`select count(*)::int as n from notifications where staff_id is not null and entity_type = 'order' and entity_id = ${String(orderId)}`)[0]!.n;
+  assert.equal(await alerts(done!.id), 0);
+
+  // The rest goes by itself, the day after the open order is delivered and paid.
+  await sql`update orders set status = 'delivered' where id = ${open!.id}`;
+  await clearDeletedAccounts(sql);
+  assert.deepEqual(await kept(open!.id), untouched, 'money is still owed');
+  await sql`insert into order_payments (order_id, amount, method, paid_on, by) select id, total, 'cash', current_date, 'Test' from orders where id = ${open!.id}`;
+  await clearDeletedAccounts(sql);
+  assert.deepEqual(await kept(open!.id), cleared);
+  assert.deepEqual(await customerRecord(), { name: 'Deleted account', phone: '', gstin: '', tags: [] });
+  assert.deepEqual(await kept(others!.id as number), untouched, 'another customer of the same name is left alone');
 });
 
 test('delete account by the Owner: for a customer who asked without the app; Sales can’t', { skip }, async () => {
