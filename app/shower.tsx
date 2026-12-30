@@ -12,8 +12,8 @@ import { useAppUI } from '@/providers/AppUIProvider';
 export default function ShowerScreen() {
   const { configurations, cutlistSystems, settings } = useAppContent();
   const { showToast } = useAppUI();
-  // The name staff give the system in the admin, e.g. Shower Enclosure.
-  const title = cutlistSystems.find((system) => system.id === 'shower')?.name ?? 'Shower Enclosure';
+  // The name staff give the system in the admin, e.g. 16 × 35 Shower Enclosure.
+  const title = cutlistSystems.find((system) => system.id === 'shower')?.name ?? '16 × 35 Shower Enclosure';
   const call = settings.phone ? ` Call the shop on ${settings.phone} for sizes.` : '';
   return (
     <ConfigurationGridScreen

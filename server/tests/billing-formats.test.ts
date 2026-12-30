@@ -12,6 +12,7 @@ import { formatRoutes, type Format } from '../src/formats.ts';
 import { GST_STATES, computeInvoice, financialYear, gstRoutes } from '../src/gst.ts';
 import { importSeed } from '../src/import-data.ts';
 import { documentHtml } from '../src/invoice-html.ts';
+import { ledgerRoutes } from '../src/ledger.ts';
 import { migrate } from '../src/migrate.ts';
 import { orderAdminRoutes } from '../src/orders.ts';
 import { adminRoutes, issuePasswordLink } from '../src/staff.ts';
@@ -42,6 +43,7 @@ testDatabase('billing_formats', async (client) => {
   admin.route('/gst', gstRoutes(sql));
   admin.route('/billing/formats', formatRoutes(sql));
   admin.route('/billing', billingRoutes(sql));
+  admin.route('/ledger', ledgerRoutes(sql));
   app.route('/v1/admin', admin);
   app.route('/v1/app', appRoutes(sql));
 });
@@ -283,10 +285,21 @@ test('order to tax invoice: estimate with discounts and delivery charge, sent an
   assert.match((await refused(sales, `/v1/admin/billing/quotations/${made.id}/convert`, { version: sent.find((one) => one.id === made.id)!.version }, 409)).message, /Approve/);
   await ok(sales, `/v1/admin/billing/quotations/${made.id}/status`, { to: 'accepted', version: sent.find((one) => one.id === made.id)!.version });
 
-  // 3. The delivery is short of nothing but has one more handle than estimated: the invoice follows what is delivered.
-  await sql`update order_lines set qty = 3 where order_id = ${order.id}`;
-  // 6–7. Delivered: the estimate becomes the numbered tax invoice, posted, linked both ways.
+  // 3. The customer wants one more handle: the office changes the quantity going out before delivery.
+  const stockBefore = ((await sql`select quantity::float8 as q from stock_items where product_id = 'p1' and option_label = 'SSS'`)[0]!.q) as number;
+  const accountant = await staff('accountant');
+  await refused(accountant, `/v1/admin/orders/${order.id}/lines/0/qty`, { qty: 3 }, 403, 'PUT');
+  assert.match((await refused(sales, `/v1/admin/orders/${order.id}/lines/0/qty`, { qty: 0 }, 400, 'PUT')).message, /cancel the order/);
+  await refused(sales, `/v1/admin/orders/${order.id}/lines/7/qty`, { qty: 3 }, 404, 'PUT');
+  const changed = (await ok<{ orders: { total: number; lines: { qty: number }[] }[] }>(sales, `/v1/admin/orders/${order.id}/lines/0/qty`, { qty: 3 }, 'PUT')).orders[0]!;
+  assert.deepEqual([changed.lines[0]!.qty, changed.total], [3, 4500]);
+  const [updated] = await sql`select title, message from notifications where event = 'order_updated' order by id desc limit 1`;
+  assert.match(updated!.message as string, /₹4,500/);
+  // 6–7. Delivered: the estimate becomes the numbered tax invoice, posted, linked both ways; 3 leave stock.
   await ok(owner, '/v1/admin/orders/status', { ids: [order.id], status: 'delivered' });
+  const stockAfter = ((await sql`select quantity::float8 as q from stock_items where product_id = 'p1' and option_label = 'SSS'`)[0]!.q) as number;
+  assert.equal(stockBefore - stockAfter, 3);
+  assert.match((await refused(sales, `/v1/admin/orders/${order.id}/lines/0/qty`, { qty: 2 }, 409, 'PUT')).message, /delivered/);
   const [invoice] = (await ok<Invoice[]>(owner, `/v1/admin/gst/invoices?orderId=${order.id}`, undefined, 'GET')) as unknown as Invoice[];
   assert.equal(invoice!.status, 'posted');
   assert.equal(invoice!.number, `VSC-${year}-1`);
@@ -309,20 +322,49 @@ test('order to tax invoice: estimate with discounts and delivery charge, sent an
   // Another customer's phone can't open it.
   assert.equal((await send(`/v1/app/documents/invoice/${invoice!.id}`, 'GET', undefined, await appCustomer())).status, 404);
 
+  // 9. The same invoice is in the admin's Billing list, with the same number and figures.
+  type Listed = Invoice & { source?: string; paid?: number; orderNumber?: string };
+  const listed = () => ok<Listed[]>(owner, '/v1/admin/billing/invoices', undefined, 'GET') as unknown as Promise<Listed[]>;
+  const inBilling = (await listed()).find((one) => one.id === invoice!.id)!;
+  assert.deepEqual([inBilling.number, inBilling.total, inBilling.source, inBilling.orderNumber, inBilling.paid], [invoice!.number, 5015, 'order', order.number, 0]);
+
+  // 13. Printed in another format (the Wholesale one, with its discount column): the customer's PDF follows, figures unchanged.
+  const formats = (await ok<{ formats: Format[] }>(owner, '/v1/admin/billing/formats', undefined, 'GET')).formats;
+  const wholesale = formats.find((one) => one.name === 'Wholesale Invoice')!;
+  await ok(sales, `/v1/admin/billing/invoices/${invoice!.id}/format`, { templateId: Number(wholesale.id) });
+  const reformatted = (await (await send(`/v1/app/documents/invoice/${invoice!.id}`, 'GET', undefined, auth)).json()) as { html: string; total: number };
+  assert.ok(reformatted.html.includes('Disc. Amt'));
+  assert.ok(reformatted.html.includes('₹ 5,015.00'));
+  assert.equal(reformatted.total, 5015);
+
   // 19. No second invoice for the order, and the estimate doesn't convert twice.
   await refused(owner, '/v1/admin/gst/invoices', { orderId: order.id }, 409);
   const converted = ((await ok(owner, '/v1/admin/billing/quotations', undefined, 'GET')) as unknown as Quote[]).find((one) => one.id === made.id)!;
   assert.match((await refused(sales, `/v1/admin/billing/quotations/${made.id}/convert`, { version: converted.version }, 409)).message, /already the order’s invoice/);
 
-  // 14–17. A part payment, then the rest: the app follows.
+  // 14–17. A part payment, then the rest: the app, the Billing list and the customer's ledger follow.
+  const [{ customer_id: customerId }] = (await sql`select d.customer_id from orders o join app_devices d on d.id = o.device_id where o.id = ${order.id}`) as unknown as [{ customer_id: number }];
+  type Statement = { closing: number; lines: { voucher: string; debit: number; credit: number; balance: number }[] };
+  const ledger = () => ok<Statement>(owner, `/v1/admin/ledger/customers/${customerId}/statement?from=2000-01-01`, undefined, 'GET');
+  // 15. Posting the invoice put the bill on the customer's ledger as a debit.
+  let statement = await ledger();
+  assert.equal(statement.closing, 5015);
+  assert.ok(statement.lines.some((line) => line.debit === 5015));
   await ok(owner, '/v1/admin/orders/payments', { payments: [{ orderId: order.id, amount: 2000, method: 'upi', paidOn: today }] });
   let billing = (await appOrders(auth)).find((one) => one.number === order.number)!.billing!;
   assert.deepEqual([billing.bill, billing.paid], [5015, 2000]);
   // On credit: due the credit period (30 days) after delivery.
   assert.equal(billing.due, new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10));
+  assert.equal((await listed()).find((one) => one.id === invoice!.id)!.paid, 2000);
+  statement = await ledger();
+  assert.equal(statement.closing, 3015);
+  assert.ok(statement.lines.some((line) => line.credit === 2000));
   await ok(owner, '/v1/admin/orders/payments', { payments: [{ orderId: order.id, amount: 3015, method: 'cash', paidOn: today }] });
   billing = (await appOrders(auth)).find((one) => one.number === order.number)!.billing!;
   assert.equal(billing.paid, billing.bill);
+  // 17. Paid in full: the Billing list shows it paid (its Paid badge is paid = total), and the ledger is settled.
+  assert.equal((await listed()).find((one) => one.id === invoice!.id)!.paid, 5015);
+  assert.equal((await ledger()).closing, 0);
 
   // The customer confirms they received it, once.
   const appOrder = (await appOrders(auth)).find((one) => one.number === order.number)!;
@@ -343,6 +385,71 @@ test('order to tax invoice: estimate with discounts and delivery charge, sent an
   await ok(owner, `/v1/admin/gst/invoices/${redo.id}`, undefined, 'DELETE');
   const [back] = await sql`select status, invoice_id from quotations where id = ${made.id}`;
   assert.deepEqual([back!.status, back!.invoice_id], ['accepted', null]);
+
+  // 11. The draft is made again and changed before posting (5% instead of 10%); posting gives it the next number, never
+  // the cancelled one's, and the order's bill follows it.
+  type Line = Invoice['items'][number] & Record<string, unknown>;
+  const draft = (await ok<{ invoices: (Invoice & Record<string, unknown>)[] }>(owner, '/v1/admin/gst/invoices', { orderId: order.id })).invoices[0]!;
+  const edited2 = (
+    await ok<{ invoices: Invoice[] }>(
+      owner,
+      `/v1/admin/gst/invoices/${draft.id}`,
+      {
+        invoiceDate: today,
+        customerName: draft.customerName,
+        customerGstin: draft.customerGstin ?? '',
+        billingAddress: draft.billingAddress ?? '',
+        placeOfSupply: draft.placeOfSupply ?? '',
+        details: draft.details ?? {},
+        items: (draft.items as Line[]).map((line) => ({ ...line, discountPct: line.lineType === 'goods' ? 5 : 0 })),
+      },
+      'PUT',
+    )
+  ).invoices[0]!;
+  // (3 × 1,500 less 5% = 4,275) + 200 = 4,475; GST 805.50; 5,280.50 rounded to 5,281.
+  assert.deepEqual([edited2.taxable, edited2.cgst + edited2.sgst, edited2.total], [4475, 805.5, 5281]);
+  const reposted = (await ok<{ invoices: Invoice[] }>(owner, `/v1/admin/gst/invoices/${draft.id}/post`)).invoices[0]!;
+  assert.equal(reposted.number, `VSC-${year}-2`);
+  billing = (await appOrders(auth)).find((one) => one.number === order.number)!.billing!;
+  assert.deepEqual([billing.invoice?.number, billing.bill, billing.paid], [reposted.number, 5281, 5015]);
+
+  // The audit trail: the cancelled invoice keeps its number, who cancelled it and why; each estimate step is in the
+  // activity log, and the format change and conversions in the invoices' history.
+  const [cancelled] = await sql`select number, status, cancelled_by, cancel_reason from sales_invoices where id = ${invoice!.id}`;
+  assert.deepEqual([cancelled!.number, cancelled!.status, cancelled!.cancel_reason], [invoice!.number, 'cancelled', 'Wrong buyer GSTIN']);
+  assert.ok(cancelled!.cancelled_by);
+  const activity = (await sql`select summary from activity_log where summary like ${`%${made.number}%`} order by id`).map((row) => row.summary as string);
+  for (const step of [`Made estimate ${made.number}`, `Sent estimate ${made.number}`, `Approved estimate ${made.number}`]) assert.ok(activity.some((line) => line.startsWith(step)), `the activity log should have “${step}”`);
+  const history = (await sql`select kind from invoice_events where invoice_id = ${invoice!.id} order by id`).map((row) => row.kind as string);
+  assert.deepEqual(history, ['converted', 'format']);
+});
+
+test('GST: each line at its own rate, exempt goods, fractional quantities, IGST for another state, and the HSN summary per HSN and rate', { skip }, () => {
+  const items = [
+    { description: 'Aluminium section', hsn: '76042100', qty: 12.5, unit: 'feet', rate: 85.4, discountPct: 5, gstRate: 18 },
+    { description: 'Glass cutting', hsn: '998898', qty: 1, unit: 'pcs', rate: 250, discountPct: 0, gstRate: 12 },
+    { description: 'Sample (exempt)', hsn: '49119990', qty: 2, unit: 'pcs', rate: 40, discountPct: 0, gstRate: 0 },
+  ];
+  // Within the state: CGST and SGST at half of each line's own rate.
+  const local = computeInvoice(items, false);
+  // 12.5 × 85.40 = 1,067.50 less 5% = 1,014.13 (to the paisa); 250; 80 exempt.
+  assert.deepEqual(local.lines.map((line) => line.taxable), [1014.13, 250, 80]);
+  assert.deepEqual([local.taxable, local.cgst, local.sgst, local.igst], [1344.13, 106.27, 106.27, 0]);
+  assert.equal(local.total, Math.round(1344.13 + 106.27 * 2));
+  // Another state: IGST at the full rate, nothing else.
+  const away = computeInvoice(items, true);
+  assert.deepEqual([away.cgst, away.sgst, away.igst], [0, 0, 212.54]);
+  const shop = { legalName: 'Vimalnath Sales Corporation', tradeName: '', gstin: '27ANRPB6999H2Z7', address: 'Nashik', pincode: '', phone: '', email: '', registrationType: 'regular' as const, bankName: '', bankAccount: '', bankBranchIfsc: '', declaration: '', terms: '', jurisdiction: '' };
+  const html = documentHtml(
+    'invoice',
+    { number: 'VSC-26-27-9', date: today, status: 'posted', customerName: 'Bengaluru Builders', customerGstin: '29AABCU9603R1ZM', placeOfSupply: 'Karnataka', posCode: '29', interstate: true, taxable: away.taxable, cgst: 0, sgst: 0, igst: away.igst, roundOff: away.roundOff, total: away.total, items: away.lines },
+    shop,
+    { format: null, units: new Map([['pcs', 'NOS'], ['feet', 'FT']]), states: GST_STATES },
+  );
+  for (const text of ['IGST @12%', 'IGST @18%', '12.5 FT', '1,014.13', 'Karnataka, Code : 29', '>IGST</th>']) assert.ok(html.includes(text), `should print ${text}`);
+  assert.ok(!html.includes('CGST'), 'an inter-state invoice prints no CGST');
+  // The HSN summary has one row per HSN and rate, the exempt one with no tax.
+  assert.ok(html.includes('<td>49119990</td><td class="n">80.00</td><td class="n">0%</td><td class="n">0.00</td>'));
 });
 
 test('formats on documents: a customer’s own format, the reference boxes it hides, a challan without prices, an estimate format’s heading', { skip }, async () => {

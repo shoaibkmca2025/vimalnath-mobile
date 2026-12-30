@@ -51,7 +51,7 @@ const SHOWER_LAYOUT = /^(door|double door|fix \+ door|fix \+ door \+ fix|[lt] ty
 
 /** The name for a title or a PDF: a shower layout such as "Door" says it is the shower enclosure's. */
 export function planTitle(name: string): string {
-  return systemKey(name).startsWith('shower:') ? `Shower Enclosure · ${name}` : name;
+  return systemKey(name).startsWith('shower:') ? `16 × 35 Shower Enclosure · ${name}` : name;
 }
 
 /**

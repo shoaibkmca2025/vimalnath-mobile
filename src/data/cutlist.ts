@@ -30,7 +30,7 @@ export const cutlistSystems: CutlistSystem[] = [
   // Its layouts are drawn below; each one's cutting sizes come with the shop's formula for it (Door, Fix + Door and Fix + Door + Fix so far).
   {
     id: 'shower',
-    name: 'Shower Enclosure',
+    name: '16 × 35 Shower Enclosure',
     subtitle: 'Hinged glass doors',
     // The shop's photo (8 Dec 2026), portrait, set in the middle of a 4:3 card over a blurred copy so the whole enclosure shows.
     photo: require('../../assets/images/shower-cubicle-photo.webp'),

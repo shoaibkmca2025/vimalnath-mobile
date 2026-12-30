@@ -204,7 +204,7 @@ test('shower enclosure door: sizes, range and material list as Vimalnath gave th
   assert.equal(list(plan('Door', 750, 2467)).ODR, '1 nos (118″ · 3.00 m) + 1 nos (138″ · 3.51 m)');
 
   for (const [width, height] of [[499, 2000], [1001, 2000], [800, 1799], [800, 3001]] as const) assert.ok('error' in computeGlassPlan('Door', width, height, 1));
-  assert.equal(planTitle('Door'), 'Shower Enclosure · Door');
+  assert.equal(planTitle('Door'), '16 × 35 Shower Enclosure · Door');
   // The other shower layouts' formulas are still to come, and a folding system with "Door" in its name is unaffected.
   assert.equal(getSystemRange('T Type: Fix + Door + Door + Fix + Back Fix'), null);
   assert.deepEqual(getSystemRange('2 Door Sliding Folding System'), { minWidth: 600, maxWidth: 1800, minHeight: 1000, maxHeight: 3000 });
@@ -224,7 +224,7 @@ test('shower enclosure fix + door: the full size and the door length give the fi
   assert.equal(asksDoorLength('Door'), false);
   // The door's length and the height; the height stops at 118″, the longest ODR bar.
   assert.deepEqual(getSystemRange('Fix + Door'), { minWidth: 500, maxWidth: 1000, minHeight: 1800, maxHeight: 2997 });
-  assert.equal(planTitle('Fix + Door'), 'Shower Enclosure · Fix + Door');
+  assert.equal(planTitle('Fix + Door'), '16 × 35 Shower Enclosure · Fix + Door');
 
   const result = plan([1500, 2100], 800);
   // Fix: full length − door length × full height, glass 23 mm smaller. Door: length − 57.525 × full height − 44, glass

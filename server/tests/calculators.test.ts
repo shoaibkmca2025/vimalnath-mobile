@@ -213,6 +213,18 @@ test('migration 042: the shower system becomes the Shower Enclosure with the red
   assert.deepEqual({ name, subtitle }, { name: 'Glass Shower', subtitle: 'Frameless' });
 });
 
+test('migration 047: the Shower Enclosure becomes the 16 × 35 Shower Enclosure, once, and a name staff chose stays', { skip }, async () => {
+  const migration = await readFile(new URL('../migrations/047_shower_enclosure_16x35.sql', import.meta.url), 'utf8');
+  const name = async () => (await read()).cutlist.systems.find((entry) => entry.id === 'shower')!.name;
+  await sql`update cutlist_systems set name = 'Shower Enclosure' where id = 'shower'`;
+  await sql.unsafe(migration);
+  await sql.unsafe(migration);
+  assert.equal(await name(), '16 × 35 Shower Enclosure');
+  await sql`update cutlist_systems set name = 'Glass Shower' where id = 'shower'`;
+  await sql.unsafe(migration);
+  assert.equal(await name(), 'Glass Shower');
+});
+
 test('migration 043: the 3D renders replace the drawn shower pictures, once, and an uploaded picture stays', { skip }, async () => {
   const migration = await readFile(new URL('../migrations/043_shower_3d_renders.sql', import.meta.url), 'utf8');
   await sql.unsafe(migration);
