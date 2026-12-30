@@ -509,3 +509,35 @@ test('formats on documents: a customer’s own format, the reference boxes it hi
   await ok(owner, `/v1/admin/billing/quotations/${quote.id}/format`, { templateId: Number(estimateFormat.id) });
   assert.deepEqual((await ok<Quote[]>(owner, '/v1/admin/billing/quotations?orderId=999999', undefined, 'GET')) as unknown as Quote[], []);
 });
+
+test('a delivered order whose tax invoice couldn’t be posted: the reason, then issued once put right; everyone who bills can print it', { skip }, async () => {
+  const owner = await staff('owner');
+  const sales = await staff('sales');
+  const auth = await appCustomer();
+  const order = await placeOrder(auth, 1);
+  await ok(owner, '/v1/admin/orders/status', { ids: [order.id], status: 'confirmed' });
+  // Not delivered yet: nothing to issue.
+  assert.match((await refused(owner, '/v1/admin/gst/invoices/issue', { orderId: order.id }, 409)).message, /isn’t delivered yet/);
+  // GST Settings without the shop's GSTIN: the delivery stands, but no tax invoice.
+  const [saved] = await sql`select gstin from gst_settings`;
+  await sql`update gst_settings set gstin = ''`;
+  try {
+    await ok(owner, '/v1/admin/orders/status', { ids: [order.id], status: 'delivered' });
+    let listed = (await ok(sales, `/v1/admin/billing/invoices?orderId=${order.id}`, undefined, 'GET')) as unknown as Invoice[];
+    assert.deepEqual(listed.map((invoice) => invoice.status), ['draft']);
+    // Issuing again says exactly what is wrong; Sales can't issue.
+    await refused(sales, '/v1/admin/gst/invoices/issue', { orderId: order.id }, 403);
+    assert.match((await refused(owner, '/v1/admin/gst/invoices/issue', { orderId: order.id }, 400)).message, /couldn’t be issued: Fill in the shop’s GSTIN/);
+    // Put right: issued, numbered, and the one Sales prints.
+    await sql`update gst_settings set gstin = ${saved!.gstin}`;
+    const issued = (await ok<{ invoices: Invoice[] }>(owner, '/v1/admin/gst/invoices/issue', { orderId: order.id })).invoices.find((invoice) => invoice.status === 'posted')!;
+    assert.match(issued.number!, new RegExp(`^VSC-${year}-\\d+$`));
+    listed = (await ok(sales, `/v1/admin/billing/invoices?orderId=${order.id}`, undefined, 'GET')) as unknown as Invoice[];
+    assert.deepEqual(listed.map((invoice) => [invoice.status, invoice.number]), [['posted', issued.number]]);
+    // Issuing twice changes nothing.
+    const again = (await ok<{ invoices: Invoice[] }>(owner, '/v1/admin/gst/invoices/issue', { orderId: order.id })).invoices;
+    assert.deepEqual(again.map((invoice) => invoice.number), [issued.number]);
+  } finally {
+    await sql`update gst_settings set gstin = ${saved!.gstin}`;
+  }
+});

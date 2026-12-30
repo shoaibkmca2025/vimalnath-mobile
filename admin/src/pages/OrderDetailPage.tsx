@@ -38,7 +38,10 @@ import { accounts, creditDaysOf } from '@/data/payments';
 import { inOrders } from '@/data/requests';
 import { handlesMoney, movesOrders, readSession } from '@/data/session';
 import { useData } from '@/data/useData';
-import type { GstSettings, Order, OrderDelivery, OrderStatus, SalesInvoice } from '@/data/types';
+import { lookOf, optionsOf, pickFormat } from '@/data/formats';
+import { setUnitPrints } from '@/data/gst';
+import { useFormats } from '@/hooks/useFormats';
+import type { BillingSettings, BillingSetup, Order, OrderDelivery, OrderStatus, SalesInvoice } from '@/data/types';
 import { api } from '@/lib/api';
 import { formatDate, formatDateTime, formatINR, formatNumber, initials, plural } from '@/lib/format';
 
@@ -533,32 +536,108 @@ export default function OrderDetailPage() {
 }
 
 /**
- * What Print gives, laid out as the shop's Tally bills: the order's posted tax invoice, else its estimate (the draft
- * invoice's figures when there is one, as the Owner left them). Only Owners read GST invoices and settings; for others
- * the estimate comes from the order and Stock, with the shop's general details.
+ * What Print gives, laid out as the shop's Tally bills: the order's posted tax invoice, in its billing format, for everyone
+ * who bills (Owner, Sales, Accountant); before it is posted, the estimate (the draft invoice's figures when there is one).
+ * A delivered order whose tax invoice wasn't issued (its posting on delivery failed) says so above the order, with the
+ * reason, and the Owner or Accountant can issue it there; Print then gives the tax invoice, never the estimate.
+ * The inventory team doesn't see bills, so for them it prints the estimate from the order and Stock.
  */
 function OrderBill({ order }: { order: Order }) {
   const { db } = useData();
-  // The Owner and the Accountant read GST invoices and settings.
-  const owner = handlesMoney(readSession()?.role);
-  const [gst, setGst] = useState<{ settings: GstSettings; invoices: SalesInvoice[] } | null>(null);
+  const toast = useToast();
+  const role = readSession()?.role;
+  const bills = role === 'owner' || role === 'sales' || role === 'accountant';
+  const { formats } = useFormats();
+  const [bill, setBill] = useState<{ settings: BillingSettings; invoices: SalesInvoice[] } | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!owner) return;
+    if (!bills) return;
     let active = true;
-    Promise.all([api<GstSettings>('/gst/settings'), api<SalesInvoice[]>(`/gst/invoices?orderId=${encodeURIComponent(order.id)}`)]).then(
-      ([settings, invoices]) => active && setGst({ settings, invoices }),
+    Promise.all([api<BillingSetup>('/billing/settings'), api<SalesInvoice[]>(`/billing/invoices?orderId=${encodeURIComponent(order.id)}`)]).then(
+      ([setup, invoices]) => {
+        if (!active) return;
+        setUnitPrints(setup.units);
+        setBill({ settings: setup.settings, invoices });
+      },
       // Without them it still prints, as an estimate.
       () => {},
     );
     return () => {
       active = false;
     };
-  }, [owner, order.id]);
-  const current = gst?.invoices.find((invoice) => invoice.status !== 'cancelled');
+  }, [bills, order.id, order.status, attempt]);
+
+  const own = bill?.invoices.filter((invoice) => invoice.source !== 'replacement') ?? [];
+  const posted = own.find((invoice) => invoice.status === 'posted');
+  const draft = own.find((invoice) => invoice.status === 'draft');
+  const format = posted ? pickFormat(formats, 'invoice', posted.templateId, posted.customerTemplateId) : null;
+  const settings = bill ? lookOf(bill.settings, format) : null;
+  const look = settings ? { heading: settings.heading, footer: settings.footer, logo: settings.logo, signature: settings.signature } : undefined;
+  const paper = settings?.paperSize === 'A5' ? 'A5' : 'A4';
+  const unissued = Boolean(bill) && order.status === 'delivered' && !posted;
+  const canIssue = role === 'owner' || role === 'accountant';
+
+  const issue = async () => {
+    setIssuing(true);
+    setProblem(null);
+    try {
+      const answer = await api<{ invoices: SalesInvoice[] }>('/gst/invoices/issue', 'POST', { orderId: Number(order.id) });
+      const made = answer.invoices.find((invoice) => invoice.status === 'posted');
+      toast({ message: `Tax invoice ${made?.number ?? ''} issued. Print now gives it.` });
+      setAttempt((count) => count + 1);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Couldn’t issue the tax invoice.');
+    } finally {
+      setIssuing(false);
+    }
+  };
+
   return (
-    <div className="print-only-block">
-      <InvoiceDocument invoice={current ?? estimateOf(order, db.stock)} settings={gst?.settings ?? null} company={db.settings} estimate={current?.status !== 'posted'} />
-    </div>
+    <>
+      {unissued && (
+        <p className="notice notice--warning no-print" role="status" style={{ marginBottom: 'var(--space-4)' }}>
+          <WarningCircleIcon size={16} weight="bold" aria-hidden />
+          <span>
+            <strong>Delivered, but its tax invoice wasn’t issued</strong>, so Print gives the estimate.{' '}
+            {problem ??
+              (draft
+                ? 'Its draft invoice couldn’t be posted on delivery (see the notification for why). '
+                : 'It couldn’t be made on delivery (see the notification for why). ')}
+            {canIssue ? (
+              <>
+                {problem && ' Put that right (GST Settings, the draft’s rates or the buyer’s state), then try again. '}
+                <Button size="sm" variant="primary" loading={issuing} onClick={issue}>
+                  Issue Tax Invoice
+                </Button>
+                {draft && (
+                  <>
+                    {' '}
+                    <Link to={`/gst/invoices/${draft.id}`}>Open the draft</Link>
+                  </>
+                )}
+              </>
+            ) : (
+              'Ask the Owner or the Accountant to issue it.'
+            )}
+          </span>
+        </p>
+      )}
+      <style>{`@media print { @page { size: ${paper}; } }`}</style>
+      <div className="print-only-block">
+        <div className={`bill-paper bill-paper--${paper}`}>
+          <InvoiceDocument
+            invoice={posted ?? draft ?? estimateOf(order, db.stock)}
+            settings={settings}
+            company={db.settings}
+            look={look}
+            options={format ? optionsOf(format) : undefined}
+            estimate={!posted}
+          />
+        </div>
+      </div>
+    </>
   );
 }
 

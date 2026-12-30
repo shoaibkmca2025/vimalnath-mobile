@@ -459,7 +459,11 @@ export function billingRoutes(sql: Sql) {
   });
 
   // shortcut: every invoice at once (order invoices too), which the billing pages filter; page it on the server past a few thousand.
-  routes.get('/invoices', async (c) => c.json(await invoices(sql)));
+  // ?orderId= for one order's invoices: what its page prints, for everyone who bills (not only the Owner and Accountant).
+  routes.get('/invoices', async (c) => {
+    const orderId = c.req.query('orderId');
+    return c.json(await invoices(sql, orderId ? sql`i.order_id = ${parse(Id, orderId)}` : sql`true`));
+  });
 
   // One bill with its payments, history and the stock it moved.
   routes.get('/invoices/:id', async (c) => {

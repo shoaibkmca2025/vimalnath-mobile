@@ -827,6 +827,21 @@ export function gstRoutes(sql: Sql) {
     return c.json({ invoices: await invoices(sql, sql`i.id = ${id}`) }, 201);
   });
 
+  // A delivered order without its tax invoice (the posting on delivery failed: GST Settings not filled in, a line
+  // without a rate, the buyer's state unknown, a discount waiting for approval). Issuing it again does what delivery
+  // does; when it still can't be posted, the reason comes back to put right.
+  routes.post('/invoices/issue', jsonBody(z.object({ orderId: Id })), async (c) => {
+    const { orderId } = c.req.valid('json');
+    const result = await sql.begin(async (tx) => {
+      const [order] = await tx`select number, status from orders where id = ${orderId}`;
+      if (!order) throw new HTTPException(404, { message: 'That order does not exist.' });
+      if (order.status !== 'delivered') throw new HTTPException(409, { message: `${order.number} isn’t delivered yet: its tax invoice is issued when it is.` });
+      return invoiceDeliveredOrder(tx, orderId, c.get('staff').name);
+    });
+    if (result.problem) throw new HTTPException(400, { message: `The tax invoice couldn’t be issued: ${result.problem}` });
+    return c.json({ invoices: await invoices(sql, sql`i.order_id = ${orderId}`) });
+  });
+
   const draftOnly = async (tx: TransactionSql, id: number) => {
     const [row] = await tx`select status, number from sales_invoices where id = ${id} for update`;
     if (!row) throw new HTTPException(404, { message: 'That invoice does not exist.' });
