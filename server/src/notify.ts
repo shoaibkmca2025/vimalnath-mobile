@@ -1,5 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres';
 
+import { clearDeletedAccounts } from './deletion.ts';
 import type { Role } from './staff.ts';
 
 /**
@@ -354,6 +355,7 @@ export async function prune(sql: Sql) {
       limit 5000)`;
   await sql`delete from notification_log where id in (select id from notification_log where status <> 'pending' and created_at < now() - interval '90 days' limit 5000)`;
   await sql`delete from device_tokens where last_active_at < now() - interval '270 days'`;
+  await clearDeletedAccounts(sql);
 }
 
 /** Called with every send run (every 10 seconds on a server, every minute online); each job claims its own pace. */

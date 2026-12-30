@@ -55,7 +55,9 @@ Vimalnath Sales Corporation
 
 - **App icon (512×512):** `icon-512.png`
 - **Feature graphic (1024×500):** `feature-graphic-1024x500.png`
-- **Phone screenshots (2–8, 1080×2160):** `screenshot-*.png`
+- **Phone screenshots (1080×1920, 9:16):** `phone/screenshot-1` … `screenshot-6`, in number order
+- **7-inch tablet screenshots (1440×2560, 9:16):** `tablet-7/screenshot-1` … `screenshot-6`
+- **10-inch tablet screenshots (1800×3200, 9:16):** `tablet-10/screenshot-1` … `screenshot-6`
 
 ## App access (the app needs a login)
 

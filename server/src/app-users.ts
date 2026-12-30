@@ -9,6 +9,7 @@ import { clientOf } from './app.ts';
 import { cutlistFor, FIRST_SYSTEMS, readCalculators } from './calculators.ts';
 import { readCatalogue } from './catalogue.ts';
 import { readContent } from './content.ts';
+import { clearDeletedAccount, DELETED } from './deletion.ts';
 import { AppFeedback, saveFeedback } from './feedback.ts';
 import { customerPhoto } from './media.ts';
 import { InboxIds, isPushService, PreferencesInput, readInboxQuery, webPushKeys } from './notifications.ts';
@@ -394,8 +395,9 @@ export function appRoutes(sql: Sql, { trustProxy = false }: { trustProxy?: boole
 }
 
 /**
- * Deletes an app account: everything personal goes; orders and bills stay, as tax law requires, under "Deleted account"
- * with no name or contact. Every phone signed in to it is signed out, and the mobile number is free to sign up again.
+ * Deletes an app account: everything personal goes; orders stay under "Deleted account" with no name or contact once
+ * they're finished and paid, and tax invoices stay as issued (see deletion.ts). Every phone signed in to it is signed
+ * out, and the mobile number is free to sign up again.
  * From the app's Settings, or by the Owner for a customer who asked without the app.
  */
 export async function deleteAppAccount(sql: Sql, id: number) {
@@ -411,10 +413,11 @@ export async function deleteAppAccount(sql: Sql, id: number) {
     await tx`delete from app_events where device_id = ${id} and kind = 'activity'`;
     await tx`
       update app_devices set ${tx({
-        label: 'Deleted account', name: '', business: '', phone: '', email: '', city: '', gstin: '', address_line: '', area: '', landmark: '', state: '', pincode: '',
+        label: DELETED, name: '', business: '', phone: '', email: '', city: '', gstin: '', address_line: '', area: '', landmark: '', state: '', pincode: '',
         login: null, password_hash: null, push_token: null, token_hash: sha256(newToken()), blocked: true, profile_updated_at: new Date(),
       })}
       where id = ${id}`;
+    await clearDeletedAccount(tx, id);
   });
 }
 

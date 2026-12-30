@@ -5,7 +5,7 @@ import type postgres from 'postgres';
 import sharp from 'sharp';
 
 import { createApp } from '../src/app.ts';
-import { mediaAdminRoutes, mediaRoutes } from '../src/media.ts';
+import { customerPhoto, mediaAdminRoutes, mediaRoutes } from '../src/media.ts';
 import { migrate } from '../src/migrate.ts';
 import { adminRoutes, issuePasswordLink } from '../src/staff.ts';
 import { needsDatabase as skip, testDatabase } from './test-db.ts';
@@ -26,7 +26,7 @@ testDatabase('media', async (client) => {
   app.route('/v1/media', mediaRoutes(sql));
 });
 
-const headers = { 'x-forwarded-for': '10.0.0.1' };
+const headers = { 'x-forwarded-for': '10.0.0.1', Origin: ORIGIN };
 
 /** A signed-in staff member's cookie header. */
 async function staff(role: string) {
@@ -44,6 +44,12 @@ const upload = async (body: Uint8Array, type: string, cookie?: string, name = 'p
 const get = (url: string) => app.request(url, { headers });
 const sizeOf = async (res: Response) => sharp(Buffer.from(await res.arrayBuffer())).metadata();
 const photo = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#c03030' } });
+
+test('customer photo: one that decodes far bigger than any phone’s is refused', async () => {
+  const blank = await photo(9000, 9000).png().toBuffer();
+  assert.ok(blank.length < 5 * 1024 * 1024);
+  await assert.rejects(customerPhoto('image/png', blank), /isn’t a readable photo/);
+});
 
 test('photo: becomes three WebP sizes, with the camera details dropped', { skip }, async () => {
   const cookie = await staff('catalogue');

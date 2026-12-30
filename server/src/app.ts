@@ -4,6 +4,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
@@ -65,6 +66,8 @@ export function createApp({ adminOrigin, production, trustProxy, checkDatabase, 
   const app = new Hono();
 
   const limit = rateLimit(requestsPerMinute, (c) => clientOf(c, trustProxy));
+  // Hashing a password or re-encoding a photo is heavy work anyone can ask for. Not tighter: phones on one mobile network share an address.
+  const heavyLimit = rateLimit(Math.ceil(requestsPerMinute / 10), (c) => clientOf(c, trustProxy));
 
   app.use(logger());
   const pageHeaders = secureHeaders();
@@ -107,6 +110,10 @@ export function createApp({ adminOrigin, production, trustProxy, checkDatabase, 
   app.use('/v1/app/*', cors());
   app.use('/v1/admin/*', limit);
   app.use('/v1/app/*', limit);
+  for (const path of ['/v1/app/register', '/v1/app/login', '/v1/app/photo', '/v1/admin/auth/sign-in', '/v1/admin/auth/set-password']) app.use(path, heavyLimit);
+  // The staff cookie's SameSite isn't enough: browsers count every *.sslip.io address as our own site. What this lets
+  // through without a check (JSON, files) needs a preflight, which cors refuses to other addresses.
+  app.use('/v1/admin/*', csrf({ origin: adminOrigin }));
 
   app.get('/v1/health', async (c) => {
     await checkDatabase().catch((error: unknown) => {

@@ -151,7 +151,7 @@ export default function AppUsersPage() {
       const updated = await api<AppUser>(`/app-users/${editing.id}/account`, 'DELETE');
       setUsers((current) => current!.map((user) => (user.id === updated.id ? updated : user)));
       drawer.close();
-      toast({ message: `${editing.label}’s account is deleted. Their orders and bills stay, without their details.` });
+      toast({ message: `${editing.label}’s account is deleted. Their orders stay without their details; one still open or unpaid keeps them until it’s finished and paid. Tax invoices don’t change.` });
     });
 
   const columns: Column<AppUser>[] = [
@@ -332,7 +332,7 @@ export default function AppUsersPage() {
       <ConfirmDialog
         open={deleting}
         title={`Delete ${editing?.label ?? 'this'}’s account?`}
-        body="Only when the customer asked for it. Their name, phone number, email, addresses, photo and notifications are deleted, and their app is logged out. Their orders and bills stay, without their details. This can’t be undone."
+        body="Only when the customer asked for it. Their name, phone number, email, addresses, photo and notifications are deleted, and their app is logged out. Their orders stay without their details; one still open or unpaid keeps them until it’s finished and paid. Tax invoices don’t change. This can’t be undone."
         confirmLabel="Delete Account"
         destructive
         onCancel={() => setDeleting(false)}

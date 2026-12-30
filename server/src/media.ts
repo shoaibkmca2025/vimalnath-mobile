@@ -13,9 +13,11 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const SIZES = { data: 2400, medium: 800, small: 240 } as const;
 // A file can be small yet decode huge (a blank 0.4 MB PNG scan took 310 MB). 150 MP still fits an A4 page scanned at 1200 dpi.
 const MAX_PIXELS = 150_000_000;
+// Anyone with an account can send a profile photo: enough for a phone's 50 MP camera.
+const MAX_CUSTOMER_PIXELS = 64_000_000;
 // Loaded on the first upload, not at startup: on Neon Functions it is the WebAssembly build, slower to load than to use.
-const toWebp = async (input: Buffer, side: number) =>
-  (await import('sharp')).default(input, { limitInputPixels: MAX_PIXELS }).rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true });
+const toWebp = async (input: Buffer, side: number, limitInputPixels = MAX_PIXELS) =>
+  (await import('sharp')).default(input, { limitInputPixels }).rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true });
 
 /**
  * A customer's photo from the app, re-encoded as WebP (upright, camera details dropped): up to 800 px, and 240 px for
@@ -25,7 +27,7 @@ export async function customerPhoto(type: string, body: Buffer) {
   if (!IMAGE_TYPES.includes(type)) throw new HTTPException(400, { message: 'Choose a JPG, PNG or WebP photo.' });
   if (!body.length) throw new HTTPException(400, { message: 'That photo is empty.' });
   if (body.length > MAX_IMAGE) throw new HTTPException(413, { message: 'Choose a photo under 5 MB.' });
-  const large = await toWebp(body, SIZES.medium).catch(() => {
+  const large = await toWebp(body, SIZES.medium, MAX_CUSTOMER_PIXELS).catch(() => {
     throw new HTTPException(400, { message: 'That file isn’t a readable photo.' });
   });
   const small = await toWebp(large.data, SIZES.small);

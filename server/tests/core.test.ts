@@ -135,6 +135,29 @@ test('security: only the admin site gets browser access to the admin API', async
   assert.equal((await app.request('/v1/health', { headers: { Origin: ADMIN } })).headers.get('Access-Control-Allow-Origin'), null);
 });
 
+test('security: another site can’t send a staff change, even one with no body or as a form', async () => {
+  const app = makeApp();
+  app.post('/v1/admin/thing', (c) => c.text('done'));
+  const post = async (headers: Record<string, string>) => (await app.request('/v1/admin/thing', { method: 'POST', headers })).status;
+  // Another *.sslip.io page counts as "same-site" to the browser, so the staff cookie goes along.
+  const other = { Origin: 'https://evil.sslip.io', 'Sec-Fetch-Site': 'same-site' };
+  assert.equal(await post(other), 403);
+  assert.equal(await post({ ...other, 'Content-Type': 'text/plain' }), 403);
+  assert.equal(await post({ ...other, 'Content-Type': 'application/x-www-form-urlencoded' }), 403);
+  assert.equal(await post({ Origin: ADMIN, 'Sec-Fetch-Site': 'same-origin' }), 200);
+  assert.equal(await post({ Origin: ADMIN }), 200, 'an older browser says only where it is');
+});
+
+test('rate limit: signing up, signing in and photos share a tenth of the usual limit', async () => {
+  const app = makeApp({ requestsPerMinute: 20 });
+  app.get('/v1/app/ping', (c) => c.text('pong'));
+  const status = async (path: string, method = 'POST') => (await app.request(path, { method, ...fromClient('6.6.6.6') })).status;
+  assert.equal(await status('/v1/app/register'), 404);
+  assert.equal(await status('/v1/app/login'), 404);
+  for (const path of ['/v1/app/register', '/v1/app/login', '/v1/app/photo', '/v1/admin/auth/sign-in', '/v1/admin/auth/set-password']) assert.equal(await status(path), 429, path);
+  assert.equal(await status('/v1/app/ping', 'GET'), 200, 'the rest of the app still works');
+});
+
 test('security: plain http is refused in production behind a proxy', async () => {
   const app = makeApp({ production: true });
   assert.equal((await app.request('/v1/health', { headers: { 'x-forwarded-proto': 'http' } })).status, 403);

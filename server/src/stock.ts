@@ -173,13 +173,15 @@ export async function moveStockForOrders(tx: TransactionSql, changes: { id: numb
   for (const step of steps) await move(tx, step, step.change, { kind: step.change < 0 ? 'delivered' : 'undelivered', orderId: step.orderId, by });
 }
 
+/** Who sees purchase prices. */
+export const isOwner = (role: string) => role === 'owner' || role === 'accountant';
+
 /** /v1/admin/stock. */
 export function stockRoutes(sql: Sql) {
   const stock = new Hono<Env>();
   // The Accountant sees it, with purchase prices, for purchase bills; only Owners and the inventory team change it.
   stock.use(only('owner', 'inventory', 'sales', 'accountant'));
   const keepers = only('owner', 'inventory');
-  const isOwner = (role: string) => role === 'owner' || role === 'accountant';
 
   stock.get('/', async (c) => c.json(await stockItems(sql, isOwner(c.get('staff').role))));
 

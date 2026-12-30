@@ -46,7 +46,7 @@ testDatabase('returns', async (client) => {
 
 const send = (path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) =>
   app.request(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.1', ...headers } });
-type Answer = { returns: SalesReturn[]; orders: Order[]; supplierReturns: SupplierReturn[]; error: { message: string; field?: string } };
+type Answer = { returns: SalesReturn[]; orders: Order[]; stock: { purchasePrice: number | null }[]; supplierReturns: SupplierReturn[]; error: { message: string; field?: string } };
 const answer = async (res: Response) => (await res.json()) as Answer;
 
 async function staff(role: 'owner' | 'sales' | 'inventory' | 'accountant') {
@@ -131,11 +131,16 @@ test('return: one item of several; sales record it, an owner approves, the inven
   assert.equal((await send(`/v1/admin/returns/${ret.id}/status`, 'POST', { to: 'approved', version: ret.version }, owner)).status, 409);
 
   // Received into held stock, then checked back on sale. A second receive changes nothing.
-  ret = (await step(inventory, `/${ret.id}/receive`, { version: ret.version })).returns[0]!;
+  await sql`update stock_items set purchase_price = 900 where product_id = 'p1' and option_label = 'SSS'`;
+  const received = await step(inventory, `/${ret.id}/receive`, { version: ret.version });
+  assert.equal(received.stock[0]!.purchasePrice, null, 'purchase prices are for Owners and the Accountant');
+  ret = received.returns[0]!;
   assert.equal(ret.status, 'received');
   assert.deepEqual(await stock(SSS), { available: 8, held: 1, damaged: 0, defective: 0 });
   assert.equal((await send(`/v1/admin/returns/${ret.id}/receive`, 'POST', { version: ret.version }, inventory)).status, 409);
-  ret = (await step(inventory, `/${ret.id}/inspect`, { version: ret.version, items: [{ position: 0, outcome: 'restock' }] })).returns[0]!;
+  const inspected = await step(owner, `/${ret.id}/inspect`, { version: ret.version, items: [{ position: 0, outcome: 'restock' }] });
+  assert.equal(inspected.stock[0]!.purchasePrice, 900);
+  ret = inspected.returns[0]!;
   assert.equal(ret.status, 'inspected');
   assert.deepEqual(await stock(SSS), { available: 9, held: 0, damaged: 0, defective: 0 });
   const moves = await sql`select kind, bucket, change::float8 as change, balance::float8 as balance from stock_moves where return_id = ${Number(ret.id)} order by id`;

@@ -65,7 +65,7 @@ export function AccountSettings() {
       </InsetGroup>
 
       {status.connected && (
-        <InsetGroup header="Delete account" footer="Deletes your details, addresses and notifications, and logs you out everywhere. The shop keeps past orders and bills, without your details, as tax law requires.">
+        <InsetGroup header="Delete account" footer="Deletes your details, addresses and notifications, and logs you out everywhere. The shop keeps past orders without your details, once they’re finished and paid. Tax invoices keep the details printed on them.">
           <View style={styles.actions}>
             <Button label="Delete Account" size="medium" variant="gray" destructive disabled={busy || loggingOut} onPress={confirmDeleteAccount} style={styles.flex} />
           </View>

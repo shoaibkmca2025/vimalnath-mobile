@@ -7,7 +7,7 @@ import { GSTIN, computeInvoice, financialYear, gstSettings, indiaDay, invoiceNum
 import { adminOrders } from './orders.ts';
 import { accountsOfCustomer, notifyCustomer, notifyStaff } from './notify.ts';
 import { only, type Env, type Role } from './staff.ts';
-import { GST_RATES, move, stockItems, type Bucket } from './stock.ts';
+import { GST_RATES, isOwner, move, stockItems, type Bucket } from './stock.ts';
 import { jsonBody, parse } from './validate.ts';
 
 /**
@@ -717,7 +717,7 @@ export function returnRoutes(sql: Sql) {
   routes.use(only('owner', 'sales', 'inventory', 'accountant'));
   const owners = only('owner');
 
-  const answer = async (id: number, orderIds: number[] = [], stockKeys: { productId: string; option: string }[] = []) => {
+  const answer = async (id: number, orderIds: number[] = [], stockKeys: { productId: string; option: string }[] = [], role = '') => {
     const [ret] = await salesReturns(sql, sql`r.id = ${id}`);
     return {
       returns: [ret],
@@ -725,7 +725,7 @@ export function returnRoutes(sql: Sql) {
       stock: stockKeys.length
         ? await stockItems(
             sql,
-            true,
+            isOwner(role),
             sql`exists (select 1 from jsonb_to_recordset(${sql.json(stockKeys.map(({ productId, option }) => ({ productId, option })))}) as k("productId" text, option text) where k."productId" = s.product_id and k.option = s.option_label)`,
           )
         : [],
@@ -961,7 +961,7 @@ export function returnRoutes(sql: Sql) {
       await setStatus(tx, id, from, 'cancelled', staff.name, note);
       return moved;
     });
-    return c.json(await answer(id, [], stockKeysOf(touched as never)));
+    return c.json(await answer(id, [], stockKeysOf(touched as never), c.get('staff').role));
   });
 
   // The goods are back: they wait for the quality check (held), or go straight back on sale when the shop restocks
@@ -991,7 +991,7 @@ export function returnRoutes(sql: Sql) {
       if (checked) await advance(tx, id, staff.name);
       return items;
     });
-    return c.json(await answer(id, [], stockKeysOf(items as never)));
+    return c.json(await answer(id, [], stockKeysOf(items as never), c.get('staff').role));
   });
 
   // The quality check, item by item: back on sale, damaged or defective stock, or written off.
@@ -1038,7 +1038,7 @@ export function returnRoutes(sql: Sql) {
       if (to === 'inspected') await advance(tx, id, staff.name);
       return steps.map(({ item }) => item);
     });
-    return c.json(await answer(id, [], stockKeysOf(touched as never)));
+    return c.json(await answer(id, [], stockKeysOf(touched as never), c.get('staff').role));
   });
 
   // The goods given in exchange leave stock (never below zero unless the shop allows it). For an invoiced order the
@@ -1092,7 +1092,7 @@ export function returnRoutes(sql: Sql) {
       }
       return items;
     });
-    return c.json(await answer(id, [], stockKeysOf(items as never)));
+    return c.json(await answer(id, [], stockKeysOf(items as never), c.get('staff').role));
   });
 
   // The credit note by hand, when the shop doesn't issue it on receipt.
